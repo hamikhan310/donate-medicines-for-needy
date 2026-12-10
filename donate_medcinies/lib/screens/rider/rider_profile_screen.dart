@@ -1,0 +1,302 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../session.dart';
+import '../../theme_colors.dart';
+import '../auth/login_screen.dart';
+import '../../config.dart';
+
+class RiderProfileScreen extends StatefulWidget {
+  const RiderProfileScreen({super.key});
+
+  @override
+  State<RiderProfileScreen> createState() => _RiderProfileScreenState();
+}
+
+class _RiderProfileScreenState extends State<RiderProfileScreen> {
+  final String baseUrl = ApiConfig.baseUrl;
+  bool isLoading = true;
+  String fullName = 'Loading...';
+  String email = '';
+  String phone = '';
+  String city = '';
+  String memberSince = '';
+  String statLabel = 'Assigned Pickups';
+  String statValue = '0 deliveries';
+  String role = 'Rider';
+
+  @override
+  void initState() {
+    super.initState();
+    fetchProfileData();
+  }
+
+  Future<String> _getCurrentEmail() async {
+    await UserSession.loadSession();
+    final prefs = await SharedPreferences.getInstance();
+    final sessionEmail = (UserSession.loggedInEmail ?? '').trim();
+    if (sessionEmail.isNotEmpty) {
+      return sessionEmail;
+    }
+    return (prefs.getString('email') ??
+            prefs.getString('user_email') ??
+            prefs.getString('loggedInEmail') ??
+            '')
+        .trim();
+  }
+
+  Future<void> fetchProfileData() async {
+    try {
+      final currentEmail = await _getCurrentEmail();
+      final url = Uri.parse(
+        '$baseUrl/api/rider-profile?email=${Uri.encodeComponent(currentEmail)}',
+      );
+      final response = await http.get(url);
+
+      if (!mounted) return;
+      if (response.statusCode == 200 && response.body.trim().startsWith('{')) {
+        final data = jsonDecode(response.body);
+        if (data['success'] == true) {
+          setState(() {
+            fullName = (data['full_name'] ?? 'Rider').toString();
+            email = (data['email'] ?? currentEmail).toString();
+            phone = (data['phone'] ?? 'N/A').toString();
+            city = (data['city'] ?? 'N/A').toString();
+            memberSince = (data['member_since'] ?? 'N/A').toString();
+            statLabel = (data['stat_label'] ?? 'Assigned Pickups').toString();
+            statValue = (data['stat_value'] ?? '0 deliveries').toString();
+            role = (data['role'] ?? 'Rider').toString();
+            isLoading = false;
+          });
+          return;
+        }
+      }
+      setState(() => isLoading = false);
+    } catch (_) {
+      if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppPalette.teal,
+      body: isLoading
+          ? const Center(
+              child: CircularProgressIndicator(color: AppPalette.white),
+            )
+          : SafeArea(
+              child: Column(
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Profile',
+                        style: TextStyle(
+                          color: AppPalette.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    alignment: Alignment.center,
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppPalette.white.withValues(alpha: 0.5),
+                              width: 2,
+                            ),
+                          ),
+                          child: const CircleAvatar(
+                            radius: 35,
+                            backgroundColor: AppPalette.yellow,
+                            child: Icon(
+                              Icons.delivery_dining,
+                              size: 40,
+                              color: AppPalette.black,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          fullName,
+                          style: const TextStyle(
+                            color: AppPalette.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppPalette.white.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            role,
+                            style: const TextStyle(
+                              color: AppPalette.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Expanded(
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: const BoxDecoration(
+                        color: AppPalette.white,
+                        borderRadius: BorderRadius.only(
+                          topLeft: Radius.circular(30),
+                          topRight: Radius.circular(30),
+                        ),
+                      ),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Account Details',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Card(
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                side: const BorderSide(color: AppPalette.line),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  children: [
+                                    _DetailRow(label: 'Email', value: email),
+                                    const Divider(),
+                                    _DetailRow(label: 'Phone', value: phone),
+                                    const Divider(),
+                                    _DetailRow(
+                                      label: 'Member Since',
+                                      value: memberSince,
+                                    ),
+                                    const Divider(),
+                                    _DetailRow(
+                                      label: statLabel,
+                                      value: statValue,
+                                    ),
+                                    const Divider(),
+                                    _DetailRow(label: 'City', value: city),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 30),
+                            InkWell(
+                              onTap: () async {
+                                await UserSession.clearSession();
+                                final prefs =
+                                    await SharedPreferences.getInstance();
+                                await prefs.remove('email');
+                                await prefs.remove('user_email');
+                                await prefs.remove('loggedInEmail');
+                                if (!mounted) return;
+                                Navigator.pushAndRemoveUntil(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => const LoginScreen(),
+                                  ),
+                                  (route) => false,
+                                );
+                              },
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppPalette.pink,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.logout,
+                                      color: AppPalette.redText,
+                                      size: 18,
+                                    ),
+                                    SizedBox(width: 8),
+                                    Text(
+                                      'Logout',
+                                      style: TextStyle(
+                                        color: AppPalette.redText,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  final String label;
+  final String value;
+  const _DetailRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(color: AppPalette.grey, fontSize: 14),
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              color: AppPalette.black,
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
