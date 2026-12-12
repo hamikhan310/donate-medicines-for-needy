@@ -14,7 +14,6 @@ class ForgotPasswordScreen extends StatefulWidget {
 }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
-  
   final String baseUrl = ApiConfig.baseUrl;
 
   final emailController = TextEditingController();

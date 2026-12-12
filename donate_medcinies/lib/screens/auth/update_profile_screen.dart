@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,7 +22,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   final String baseUrl = ApiConfig.baseUrl;
 
   final RegExp _gmailRegex = RegExp(r'^[a-zA-Z0-9._]+@gmail\.com$');
-
   final RegExp _phoneRegex = RegExp(r'^03\d{9}$');
 
   String currentEmail = '';
@@ -54,11 +54,9 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   final vehicleNoCtrl = TextEditingController();
 
   final List<String> vehicleTypes = ['Motorbike', 'Car', 'Van'];
-
   final List<String> slots = ['Morning', 'Afternoon', 'Evening', 'Full Day'];
 
   List<String> provinces = [];
-
   Map<String, List<String>> citiesByProvince = {};
 
   List<String> get cityList => citiesByProvince[province] ?? [];
@@ -101,7 +99,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     });
 
     await UserSession.loadSession();
-
     final prefs = await SharedPreferences.getInstance();
 
     currentEmail =
@@ -129,14 +126,11 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   Future<void> loadLocations() async {
     try {
       final res = await http.get(Uri.parse('$baseUrl/api/locations'));
-
       final data = jsonDecode(res.body);
 
       if (res.statusCode == 200 && data['success'] == true) {
         final provs = List<String>.from(data['provinces'] ?? []);
-
         final map = <String, List<String>>{};
-
         final rawMap = Map<String, dynamic>.from(
           data['cities_by_province'] ?? {},
         );
@@ -155,7 +149,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
             }
 
             final list = citiesByProvince[province] ?? [];
-
             if ((city.isEmpty || !list.contains(city)) && list.isNotEmpty) {
               city = list.first;
             }
@@ -186,42 +179,30 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
           final u = Map<String, dynamic>.from(data['user']);
 
           final loadedProv = (u['province_name'] ?? '').toString().trim();
-
           final loadedCity = (u['city_name'] ?? '').toString().trim();
-
           final loadedLat = u['latitude'] != null
               ? double.tryParse('${u['latitude']}')
               : null;
-
           final loadedLng = u['longitude'] != null
               ? double.tryParse('${u['longitude']}')
               : null;
-
           final loadedAddr = (u['address'] ?? '').toString().trim();
 
           setState(() {
             role = (u['role_name'] ?? 'donor').toString().trim().toLowerCase();
-
             nameCtrl.text = (u['full_name'] ?? '').toString();
-
             emailCtrl.text = (u['email'] ?? email).toString();
-
             phoneCtrl.text = (u['phone'] ?? '').toString();
-
             ngoRegCtrl.text = (u['ngo_registration_no'] ?? '').toString();
 
             final vType = (u['vehicle_type'] ?? 'Motorbike').toString().trim();
-
             vehicleType = vehicleTypes.contains(vType) ? vType : 'Motorbike';
-
             vehicleNoCtrl.text = (u['vehicle_no'] ?? '').toString();
 
             final slot = (u['availability_slot'] ?? 'Morning')
                 .toString()
                 .trim();
-
             availabilitySlot = slots.contains(slot) ? slot : 'Morning';
-
             isAvailable = u['is_available'] == true;
 
             if (loadedProv.isNotEmpty && provinces.contains(loadedProv)) {
@@ -229,7 +210,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
             }
 
             final provCities = citiesByProvince[province] ?? [];
-
             if (loadedCity.isNotEmpty && provCities.contains(loadedCity)) {
               city = loadedCity;
             }
@@ -237,10 +217,8 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
             if (loadedAddr.isNotEmpty ||
                 (loadedLat != null && loadedLng != null)) {
               pickedAddress = loadedAddr.isNotEmpty ? loadedAddr : null;
-
               lat = loadedLat;
               lng = loadedLng;
-
               pickedCity = city;
               pickedProvince = province;
             }
@@ -300,7 +278,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
 
       if (ok && normProv.isNotEmpty) {
         final rawState = cleanText((addr['state'] ?? '').toString());
-
         final isIslamabad =
             normCity == 'islamabad' || normProv.contains('islamabad');
 
@@ -326,13 +303,15 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
         'https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=$latitude&lon=$longitude&accept-language=en',
       );
 
-      final res = await http.get(
-        uri,
-        headers: {
-          'User-Agent': 'DonateMedicinesApp/1.0',
-          'Accept-Language': 'en',
-        },
-      );
+      final res = await http
+          .get(
+            uri,
+            headers: {
+              'User-Agent': 'DonateMedicinesApp/1.0',
+              'Accept-Language': 'en',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -354,7 +333,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   Future<LatLng?> cityCenter(String targetCity, String targetProvince) async {
     try {
       final q = Uri.encodeComponent('$targetCity, $targetProvince, Pakistan');
-
       final uri = Uri.parse(
         'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=$q',
       );
@@ -372,7 +350,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
 
         if (list.isNotEmpty) {
           final fLat = double.tryParse('${list.first['lat']}');
-
           final fLng = double.tryParse('${list.first['lon']}');
 
           if (fLat != null && fLng != null) {
@@ -398,38 +375,64 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     setState(() => fetchingAddress = true);
 
     try {
-      double? currentLat;
-      double? currentLng;
-
-      String ipCity = '';
-      String ipRegion = '';
-      String ipCountry = '';
-
-      try {
-        final ipRes = await http.get(Uri.parse('https://ipapi.co/json/'));
-
-        if (ipRes.statusCode == 200) {
-          final ipData = jsonDecode(ipRes.body);
-
-          currentLat = double.tryParse('${ipData['latitude'] ?? ''}');
-
-          currentLng = double.tryParse('${ipData['longitude'] ?? ''}');
-
-          ipCity = (ipData['city'] ?? '').toString().trim();
-          ipRegion = (ipData['region'] ?? '').toString().trim();
-
-          ipCountry = (ipData['country_name'] ?? '').toString().trim();
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Please turn on device Location / GPS.'),
+            ),
+          );
         }
-      } catch (e) {
-        debugPrint('IP location error: $e');
+        return;
       }
 
-      if (currentLat == null || currentLng == null) {
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Location permission denied.')),
+          );
+        }
+        return;
+      }
+
+      if (permission == LocationPermission.deniedForever) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
-                'Could not fetch current location. Please pick from map.',
+                'Location permission permanently denied. Enable it in App Settings.',
+              ),
+            ),
+          );
+        }
+        await Geolocator.openAppSettings();
+        return;
+      }
+
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 20),
+          ),
+        );
+      } catch (_) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
+
+      if (pos == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Could not get GPS fix. Try outdoors or pick from map.',
               ),
             ),
           );
@@ -437,56 +440,45 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
         return;
       }
 
-      final geo = await reverseGeo(currentLat, currentLng);
+      final currentLat = pos.latitude;
+      final currentLng = pos.longitude;
 
+      final geo = await reverseGeo(currentLat, currentLng);
       if (!mounted) return;
 
       final reverseDisplay = (geo['display_name'] ?? '').toString().trim();
-
       final reverseAddr = Map<String, dynamic>.from(geo['address'] ?? {});
 
-      final fallbackDisplay = [
-        ipCity,
-        ipRegion,
-        ipCountry,
-      ].where((s) => s.isNotEmpty).join(', ');
-
-      final finalDisplay = reverseDisplay.isNotEmpty
-          ? reverseDisplay
-          : fallbackDisplay;
-
-      final combinedAddr = <String, dynamic>{
-        ...reverseAddr,
-        if ((reverseAddr['city'] ?? '').toString().isEmpty && ipCity.isNotEmpty)
-          'city': ipCity,
-        if ((reverseAddr['state'] ?? '').toString().isEmpty &&
-            ipRegion.isNotEmpty)
-          'state': ipRegion,
-      };
-
-      final ok = matchesCityProvince(
-        targetCity: selectedCity,
-        targetProvince: province,
-        displayName: '$finalDisplay $ipCity $ipRegion',
-        addressDetails: combinedAddr,
-      );
-
-      if (!ok) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: Colors.red,
-            content: Text("Selected city and selected map address don't match"),
-          ),
+      if (reverseDisplay.isNotEmpty) {
+        final ok = matchesCityProvince(
+          targetCity: selectedCity,
+          targetProvince: province,
+          displayName: reverseDisplay,
+          addressDetails: reverseAddr,
         );
-      } else {
-        setState(() {
-          lat = currentLat;
-          lng = currentLng;
-          pickedAddress = finalDisplay;
-          pickedCity = selectedCity;
-          pickedProvince = province;
-        });
+
+        if (!ok) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: Colors.red,
+              content: Text(
+                "Selected city and current GPS location don't match",
+              ),
+            ),
+          );
+          return;
+        }
       }
+
+      setState(() {
+        lat = currentLat;
+        lng = currentLng;
+        pickedAddress = reverseDisplay.isNotEmpty
+            ? reverseDisplay
+            : '$selectedCity, $province';
+        pickedCity = selectedCity;
+        pickedProvince = province;
+      });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -530,11 +522,8 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     String? errMsg;
 
     final mapController = MapController();
-
     final latInput = TextEditingController(text: tempLat.toStringAsFixed(6));
-
     final lngInput = TextEditingController(text: tempLng.toStringAsFixed(6));
-
     final searchInput = TextEditingController();
 
     final result = await showDialog<Map<String, dynamic>>(
@@ -544,7 +533,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
           void setPoint(double nextLat, double nextLng, {double? zoom}) {
             tempLat = nextLat;
             tempLng = nextLng;
-
             errMsg = null;
 
             latInput.text = nextLat.toStringAsFixed(6);
@@ -606,7 +594,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                                   final fLat = double.tryParse(
                                     '${list.first['lat']}',
                                   );
-
                                   final fLng = double.tryParse(
                                     '${list.first['lon']}',
                                   );
@@ -636,9 +623,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 12),
-
                   SizedBox(
                     width: 270,
                     height: 210,
@@ -660,7 +645,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                             userAgentPackageName:
                                 'com.example.donate_medcinies',
                           ),
-
                           MarkerLayer(
                             markers: [
                               Marker(
@@ -679,9 +663,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                       ),
                     ),
                   ),
-
                   const SizedBox(height: 10),
-
                   TextField(
                     controller: latInput,
                     keyboardType: const TextInputType.numberWithOptions(
@@ -690,7 +672,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                     ),
                     decoration: const InputDecoration(labelText: 'Latitude'),
                   ),
-
                   TextField(
                     controller: lngInput,
                     keyboardType: const TextInputType.numberWithOptions(
@@ -699,7 +680,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                     ),
                     decoration: const InputDecoration(labelText: 'Longitude'),
                   ),
-
                   if (errMsg != null) ...[
                     const SizedBox(height: 10),
                     Container(
@@ -722,19 +702,16 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                 ],
               ),
             ),
-
             actions: [
               TextButton(
                 onPressed: checking ? null : () => Navigator.of(ctx).pop(),
                 child: const Text('Cancel'),
               ),
-
               ElevatedButton(
                 onPressed: checking
                     ? null
                     : () async {
                         final pLat = double.tryParse(latInput.text.trim());
-
                         final pLng = double.tryParse(lngInput.text.trim());
 
                         if (pLat == null ||
@@ -755,13 +732,11 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                         });
 
                         final geo = await reverseGeo(pLat, pLng);
-
                         if (!ctx.mounted) return;
 
                         final display = (geo['display_name'] ?? '')
                             .toString()
                             .trim();
-
                         final addrDetails = Map<String, dynamic>.from(
                           geo['address'] ?? {},
                         );
@@ -811,9 +786,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
       setState(() {
         lat = result['lat'] as double;
         lng = result['lng'] as double;
-
         pickedAddress = result['address'] as String;
-
         pickedCity = selectedCity;
         pickedProvince = province;
       });
@@ -822,43 +795,29 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
 
   Future<void> saveProfile() async {
     final fullName = nameCtrl.text.trim();
-
     final email = emailCtrl.text.trim().toLowerCase();
-
     final phone = phoneCtrl.text.trim();
-
     final password = passwordCtrl.text;
-
     final address = (pickedAddress ?? '').trim();
 
     bool valid = true;
     String errorText = '';
 
-    if (fullName.isEmpty ||
-        email.isEmpty ||
-        phone.isEmpty ||
-        province.isEmpty ||
-        selectedCity.isEmpty) {
-      valid = false;
-      errorText = 'Please fill all fields!';
-    } else if (password.isEmpty) {
+    if (password.isEmpty) {
       valid = false;
       errorText = 'Please enter your password to confirm update.';
-    } else if (!_gmailRegex.hasMatch(email)) {
+    } else if (email.isNotEmpty && !_gmailRegex.hasMatch(email)) {
       valid = false;
       errorText =
           'Enter a valid Gmail address (letters, numbers, _ or . before @gmail.com).';
-    } else if (!_phoneRegex.hasMatch(phone)) {
+    } else if (phone.isNotEmpty && !_phoneRegex.hasMatch(phone)) {
       valid = false;
       errorText = 'Phone number must be 11 digits and start with 03.';
-    } else if (needsLocation) {
-      if (address.isEmpty || lat == null || lng == null) {
-        valid = false;
-        errorText = 'Please pick location from map or use current address!';
-      } else if (pickedCity != selectedCity || pickedProvince != province) {
-        valid = false;
-        errorText = "Selected city and selected map address don't match";
-      }
+    } else if (needsLocation &&
+        (address.isNotEmpty || lat != null || lng != null) &&
+        (pickedCity != selectedCity || pickedProvince != province)) {
+      valid = false;
+      errorText = "Selected city and selected map address don't match";
     }
 
     if (!valid) {
@@ -871,23 +830,29 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     setState(() => isSaving = true);
 
     try {
+      final effectiveEmail = email.isNotEmpty ? email : currentEmail;
+
       final res = await http.post(
         Uri.parse('$baseUrl/api/profile/update'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'current_email': currentEmail,
           'password': password,
-          'full_name': fullName,
-          'email': email,
-          'phone_number': phone,
-          'province_name': province,
-          'city_name': selectedCity,
+          'full_name': fullName.isNotEmpty ? fullName : null,
+          'email': effectiveEmail,
+          'phone_number': phone.isNotEmpty ? phone : null,
+          'province_name': province.isNotEmpty ? province : null,
+          'city_name': selectedCity.isNotEmpty ? selectedCity : null,
           'address': address.isNotEmpty ? address : null,
           'latitude': lat,
           'longitude': lng,
-          'registration_no': ngoRegCtrl.text.trim(),
+          'registration_no': ngoRegCtrl.text.trim().isNotEmpty
+              ? ngoRegCtrl.text.trim()
+              : null,
           'vehicle_type': vehicleType,
-          'vehicle_no': vehicleNoCtrl.text.trim(),
+          'vehicle_no': vehicleNoCtrl.text.trim().isNotEmpty
+              ? vehicleNoCtrl.text.trim()
+              : null,
           'availability_slot': availabilitySlot,
           'is_available': isAvailable,
         }),
@@ -900,11 +865,11 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
       if (res.statusCode == 200 && data['success'] == true) {
         final prefs = await SharedPreferences.getInstance();
 
-        await prefs.setString('email', email);
-        await prefs.setString('user_email', email);
-        await prefs.setString('loggedInEmail', email);
+        await prefs.setString('email', effectiveEmail);
+        await prefs.setString('user_email', effectiveEmail);
+        await prefs.setString('loggedInEmail', effectiveEmail);
 
-        UserSession.loggedInEmail = email;
+        UserSession.loggedInEmail = effectiveEmail;
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -999,7 +964,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Update Profile')),
-
       body: isLoading
           ? const Center(
               child: CircularProgressIndicator(color: AppPalette.teal),
@@ -1009,12 +973,9 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('Full Name'),
-
+                  const Text('Full Name (Optional)'),
                   const SizedBox(height: 6),
-
                   _field('Full Name', nameCtrl),
-
                   if (loadingLocations)
                     const Padding(
                       padding: EdgeInsets.all(12),
@@ -1027,37 +988,28 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Province'),
-
+                              const Text('Province (Optional)'),
                               const SizedBox(height: 6),
-
                               _dropdown(provinces, province, (v) {
                                 if (v == null) return;
 
                                 setState(() {
                                   province = v;
-
                                   final list = citiesByProvince[province] ?? [];
-
                                   city = list.isNotEmpty ? list.first : '';
-
                                   clearLocation();
                                 });
                               }),
                             ],
                           ),
                         ),
-
                         const SizedBox(width: 10),
-
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('City'),
-
+                              const Text('City (Optional)'),
                               const SizedBox(height: 6),
-
                               _dropdown(cityList, selectedCity, (v) {
                                 if (v == null) return;
 
@@ -1071,14 +1023,14 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                         ),
                       ],
                     ),
-
                   const SizedBox(height: 12),
-
                   if (needsLocation) ...[
-                    Text(role == 'ngo' ? 'NGO Location' : 'Donor Location'),
-
+                    Text(
+                      role == 'ngo'
+                          ? 'NGO Location (Optional)'
+                          : 'Donor Location (Optional)',
+                    ),
                     const SizedBox(height: 6),
-
                     Row(
                       children: [
                         Expanded(
@@ -1088,9 +1040,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                             label: const Text('Pick from Map'),
                           ),
                         ),
-
                         const SizedBox(width: 10),
-
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: fetchingAddress
@@ -1110,11 +1060,9 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                         ),
                       ],
                     ),
-
                     if (pickedAddress != null ||
                         (lat != null && lng != null)) ...[
                       const SizedBox(height: 8),
-
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
@@ -1131,7 +1079,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
-
                             if (lat != null && lng != null)
                               Text(
                                 'Coords: ${lat!.toStringAsFixed(5)}, ${lng!.toStringAsFixed(5)}',
@@ -1144,49 +1091,33 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                         ),
                       ),
                     ],
-
                     const SizedBox(height: 12),
                   ],
-
                   if (role == 'ngo') ...[
-                    const Text('NGO Registration No.'),
-
+                    const Text('NGO Registration No. (Optional)'),
                     const SizedBox(height: 6),
-
                     _field('Registration Number', ngoRegCtrl),
                   ],
-
                   if (role == 'rider') ...[
-                    const Text('Vehicle Type'),
-
+                    const Text('Vehicle Type (Optional)'),
                     const SizedBox(height: 6),
-
                     _dropdown(vehicleTypes, vehicleType, (v) {
                       setState(() {
                         vehicleType = v ?? 'Motorbike';
                       });
                     }),
-
                     const SizedBox(height: 12),
-
-                    const Text('Vehicle Number'),
-
+                    const Text('Vehicle Number (Optional)'),
                     const SizedBox(height: 6),
-
                     _field('e.g. ABC-123', vehicleNoCtrl),
-
-                    const Text('Availability Slot'),
-
+                    const Text('Availability Slot (Optional)'),
                     const SizedBox(height: 6),
-
                     _dropdown(slots, availabilitySlot, (v) {
                       setState(() {
                         availabilitySlot = v ?? 'Morning';
                       });
                     }),
-
                     const SizedBox(height: 12),
-
                     Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.symmetric(
@@ -1210,11 +1141,8 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                       ),
                     ),
                   ],
-
-                  const Text('Email'),
-
+                  const Text('Email (Optional)'),
                   const SizedBox(height: 6),
-
                   _field(
                     'example_1.name@gmail.com',
                     emailCtrl,
@@ -1225,11 +1153,8 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                       ),
                     ],
                   ),
-
-                  const Text('Phone'),
-
+                  const Text('Phone (Optional)'),
                   const SizedBox(height: 6),
-
                   _field(
                     '03XXXXXXXXX',
                     phoneCtrl,
@@ -1239,11 +1164,8 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                       LengthLimitingTextInputFormatter(11),
                     ],
                   ),
-
-                  const Text('Confirm Password'),
-
+                  const Text('Confirm Password *'),
                   const SizedBox(height: 6),
-
                   _field(
                     'Enter current password to save',
                     passwordCtrl,
@@ -1259,9 +1181,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                       },
                     ),
                   ),
-
                   const SizedBox(height: 16),
-
                   ElevatedButton(
                     onPressed: isSaving ? null : saveProfile,
                     style: ElevatedButton.styleFrom(

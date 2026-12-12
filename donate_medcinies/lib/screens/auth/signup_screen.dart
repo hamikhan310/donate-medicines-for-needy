@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import '../../theme_colors.dart';
@@ -179,18 +180,24 @@ class _SignupScreenState extends State<SignupScreen> {
     return true;
   }
 
-  Future _reverseGeocodeDetails(double latitude, double longitude) async {
+  // FIX 1: return type now has <Map<String, dynamic>>
+  Future<Map<String, dynamic>> _reverseGeocodeDetails(
+    double latitude,
+    double longitude,
+  ) async {
     try {
       final uri = Uri.parse(
         'https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=$latitude&lon=$longitude&accept-language=en',
       );
-      final res = await http.get(
-        uri,
-        headers: {
-          'User-Agent': 'DonateMedicinesApp/1.0',
-          'Accept-Language': 'en',
-        },
-      );
+      final res = await http
+          .get(
+            uri,
+            headers: {
+              'User-Agent': 'DonateMedicinesApp/1.0',
+              'Accept-Language': 'en',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         final display = (data['display_name'] ?? '').toString().trim();
@@ -243,25 +250,56 @@ class _SignupScreenState extends State<SignupScreen> {
 
     setState(() => fetchingCurrentAddress = true);
     try {
-      double? currentLat;
-      double? currentLng;
-      String ipCity = '';
-      String ipRegion = '';
-      String ipCountry = '';
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please turn on device Location / GPS.'),
+          ),
+        );
+        return;
+      }
 
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Location permission denied.')),
+        );
+        return;
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Location permission permanently denied. Enable it in App Settings.',
+            ),
+          ),
+        );
+        await Geolocator.openAppSettings();
+        return;
+      }
+
+      Position? pos;
       try {
-        final ipRes = await http.get(Uri.parse('https://ipapi.co/json/'));
-        if (ipRes.statusCode == 200) {
-          final ipData = jsonDecode(ipRes.body);
-          currentLat = double.tryParse('${ipData['latitude'] ?? ''}');
-          currentLng = double.tryParse('${ipData['longitude'] ?? ''}');
-          ipCity = (ipData['city'] ?? '').toString().trim();
-          ipRegion = (ipData['region'] ?? '').toString().trim();
-          ipCountry = (ipData['country_name'] ?? '').toString().trim();
-        }
-      } catch (_) {}
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 20),
+          ),
+        );
+      } catch (_) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
 
-      if (currentLat == null || currentLng == null) {
+      if (pos == null) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -273,55 +311,50 @@ class _SignupScreenState extends State<SignupScreen> {
         return;
       }
 
+      final currentLat = pos.latitude;
+      final currentLng = pos.longitude;
+
       final geo = await _reverseGeocodeDetails(currentLat, currentLng);
+      if (!mounted) return;
+
       final reverseDisplay = (geo['display_name'] ?? '').toString().trim();
       final reverseAddr = Map<String, dynamic>.from(geo['address'] ?? {});
 
-      final fallbackDisplay = [
-        ipCity,
-        ipRegion,
-        ipCountry,
-      ].where((s) => s.isNotEmpty).join(', ');
-
-      final finalDisplay = reverseDisplay.isNotEmpty
-          ? reverseDisplay
-          : fallbackDisplay;
-
-      final combinedAddr = <String, dynamic>{
-        ...reverseAddr,
-        if ((reverseAddr['city'] ?? '').toString().isEmpty && ipCity.isNotEmpty)
-          'city': ipCity,
-        if ((reverseAddr['state'] ?? '').toString().isEmpty &&
-            ipRegion.isNotEmpty)
-          'state': ipRegion,
-      };
-
-      final isMatch = _matchesLocation(
-        targetCity: selectedCity,
-        targetProvince: province,
-        displayName: '$finalDisplay $ipCity $ipRegion',
-        addressDetails: combinedAddr,
-      );
-
-      if (!mounted) return;
-
-      if (!isMatch) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: Colors.red,
-            content: Text("Selected city and selected map address don't match"),
-          ),
+      if (reverseDisplay.isNotEmpty) {
+        final isMatch = _matchesLocation(
+          targetCity: selectedCity,
+          targetProvince: province,
+          displayName: reverseDisplay,
+          addressDetails: reverseAddr,
         );
-        return;
+
+        if (!isMatch) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: Colors.red,
+              content: Text(
+                "Selected city and current GPS location don't match",
+              ),
+            ),
+          );
+          return;
+        }
       }
 
       setState(() {
         lat = currentLat;
         lng = currentLng;
-        pickedAddress = finalDisplay;
+        pickedAddress = reverseDisplay.isNotEmpty
+            ? reverseDisplay
+            : '$selectedCity, $province';
         pickedCityValidated = selectedCity;
         pickedProvinceValidated = province;
       });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Location error: $e')));
     } finally {
       if (mounted) setState(() => fetchingCurrentAddress = false);
     }
@@ -358,7 +391,8 @@ class _SignupScreenState extends State<SignupScreen> {
     final lngCtrl = TextEditingController(text: tempLng.toStringAsFixed(6));
     final searchCtrl = TextEditingController();
 
-    final result = await showDialog(
+    // FIX 2: showDialog now has <Map<String, dynamic>>
+    final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
@@ -580,6 +614,10 @@ class _SignupScreenState extends State<SignupScreen> {
         },
       ),
     );
+
+    latCtrl.dispose();
+    lngCtrl.dispose();
+    searchCtrl.dispose();
 
     if (result != null && mounted) {
       setState(() {

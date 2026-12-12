@@ -25,6 +25,7 @@ dependencies:
   flutter_map: ^7.0.2
   latlong2: ^0.9.1
   flutter_native_splash: ^2.4.4
+  geolocator: ^14.2.0
 
 dev_dependencies:
   flutter_test:
