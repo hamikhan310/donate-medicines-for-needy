@@ -25,10 +25,9 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   bool _isLoading = true;
   String _city = 'City';
 
-  int _pendingDonations = 0;
   int _warehouseStock = 0;
   int _pendingOrders = 0;
-  int _activeRiders = 0;
+  int _activeStaff = 0;
   int _pendingRequests = 0;
   List _recentOrders = [];
 
@@ -59,11 +58,9 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
           setState(() {
             _city = (data['manager']?['city'] ?? data['city_name'] ?? _city)
                 .toString();
-            _pendingDonations = stats['pending_donations'] ?? 0;
             _warehouseStock = stats['warehouse_stock'] ?? (sorted + unsorted);
             _pendingOrders = stats['pending_orders'] ?? 0;
-            _activeRiders =
-                stats['active_riders'] ?? stats['active_staff'] ?? 0;
+            _activeStaff = stats['active_staff'] ?? stats['active_riders'] ?? 0;
             _pendingRequests =
                 stats['pending_requests'] ??
                 stats['pending_staff_requests'] ??
@@ -90,6 +87,126 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     if (!mounted) return;
     setState(() => _selectedIndex = 0);
     _fetchDashboardData();
+  }
+
+  void _showStaffRoleSelector() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const Text(
+                  'Select Staff Role',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1F2226),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  tileColor: const Color(0xFFEAF2FF),
+                  leading: const Icon(
+                    Icons.two_wheeler_rounded,
+                    color: Color(0xFF2563EB),
+                    size: 28,
+                  ),
+                  title: const Text(
+                    'Riders',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                      color: Color(0xFF1F2226),
+                    ),
+                  ),
+                  subtitle: const Text('View active riders'),
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: Color(0xFF2563EB),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _openScreen(
+                      const ManagerStaffScreen(
+                        roleName: 'rider',
+                        title: 'Riders',
+                        roleIcon: Icons.two_wheeler_rounded,
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  tileColor: const Color(0xFFEAF7F5),
+                  leading: Icon(
+                    Icons.local_shipping_rounded,
+                    color: AppPalette.teal,
+                    size: 28,
+                  ),
+                  title: const Text(
+                    'Dispatchers',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                      color: Color(0xFF1F2226),
+                    ),
+                  ),
+                  subtitle: const Text('View active dispatchers'),
+                  trailing: Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppPalette.teal,
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _openScreen(
+                      const ManagerStaffScreen(
+                        roleName: 'dispatcher',
+                        title: 'Dispatchers',
+                        roleIcon: Icons.local_shipping_rounded,
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -250,19 +367,13 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             children: [
                               Expanded(
                                 child: _buildStatCard(
-                                  icon: Icons.two_wheeler_rounded,
+                                  icon: Icons.badge_rounded,
                                   iconColor: const Color(0xFF2563EB),
-                                  value: _formatNumber(_activeRiders),
-                                  label: 'Active Riders',
+                                  value: _formatNumber(_activeStaff),
+                                  label: 'Active Staff',
                                   bgColor: const Color(0xFFEAF2FF),
                                   textColor: const Color(0xFF2563EB),
-                                  onTap: () => _openScreen(
-                                    const ManagerStaffScreen(
-                                      roleName: 'rider',
-                                      title: 'Riders',
-                                      roleIcon: Icons.two_wheeler_rounded,
-                                    ),
-                                  ),
+                                  onTap: _showStaffRoleSelector,
                                 ),
                               ),
                               const SizedBox(width: 14),
@@ -276,103 +387,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                                   textColor: const Color(0xFF7C3AED),
                                   onTap: () => _openScreen(
                                     const ManagerStaffRequestsScreen(),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-
-                          const SizedBox(height: 24),
-                          const Text(
-                            'Quick Actions',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF1F2226),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _buildActionCard(
-                                  icon: Icons.volunteer_activism_rounded,
-                                  iconColor: AppPalette.teal,
-                                  title: 'Donations ($_pendingDonations)',
-                                  onTap: () => _openScreen(
-                                    const ManagerDonationsScreen(),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildActionCard(
-                                  icon: Icons.inventory_2_rounded,
-                                  iconColor: const Color(0xFF8D5524),
-                                  title: 'Warehouse',
-                                  onTap: () => _openScreen(
-                                    const ManagerWarehouseScreen(),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildActionCard(
-                                  icon: Icons.local_hospital_rounded,
-                                  iconColor: AppPalette.teal,
-                                  title: 'NGO Orders',
-                                  onTap: () =>
-                                      _openScreen(const ManagerOrdersScreen()),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _buildActionCard(
-                                  icon: Icons.two_wheeler_rounded,
-                                  iconColor: const Color(0xFFE53935),
-                                  title: 'Riders',
-                                  onTap: () => _openScreen(
-                                    const ManagerStaffScreen(
-                                      roleName: 'rider',
-                                      title: 'Riders',
-                                      roleIcon: Icons.two_wheeler_rounded,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildActionCard(
-                                  icon: Icons.category_rounded,
-                                  iconColor: const Color(0xFFD9822B),
-                                  title: 'Sorters',
-                                  onTap: () => _openScreen(
-                                    const ManagerStaffScreen(
-                                      roleName: 'sorter',
-                                      title: 'Sorters',
-                                      roleIcon: Icons.category_rounded,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: _buildActionCard(
-                                  icon: Icons.local_shipping_rounded,
-                                  iconColor: const Color(0xFF2563EB),
-                                  title: 'Dispatchers',
-                                  onTap: () => _openScreen(
-                                    const ManagerStaffScreen(
-                                      roleName: 'dispatcher',
-                                      title: 'Dispatchers',
-                                      roleIcon: Icons.local_shipping_rounded,
-                                    ),
                                   ),
                                 ),
                               ),
@@ -608,48 +622,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                   ],
                 ),
               ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildActionCard({
-    required IconData icon,
-    required Color iconColor,
-    required String title,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        height: 98,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.03),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 30, color: iconColor),
-            const SizedBox(height: 8),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF1F2226),
-              ),
             ),
           ],
         ),
