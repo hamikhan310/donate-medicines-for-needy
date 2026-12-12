@@ -1,5 +1,3 @@
-// lib/screens/manager/manager_dashboard.dart
-
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -48,19 +46,28 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       }
       final email = Uri.encodeComponent(UserSession.loggedInEmail ?? '');
       final res = await http.get(
-        Uri.parse('/api/manager/dashboard/$email'),
+        Uri.parse('$baseUrl/api/manager/dashboard/$email'),
       );
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         if (data['success'] == true) {
+          final stats = data['stats'] ?? {};
+          final int sorted = stats['sorted_stock'] ?? 0;
+          final int unsorted = stats['unsorted_stock'] ?? 0;
+
           setState(() {
-            _city = (data['city_name'] ?? _city).toString();
-            _pendingDonations = data['stats']?['pending_donations'] ?? 0;
-            _warehouseStock = data['stats']?['warehouse_stock'] ?? 0;
-            _pendingOrders = data['stats']?['pending_orders'] ?? 0;
-            _activeRiders = data['stats']?['active_riders'] ?? 0;
-            _pendingRequests = data['stats']?['pending_requests'] ?? 0;
+            _city = (data['manager']?['city'] ?? data['city_name'] ?? _city)
+                .toString();
+            _pendingDonations = stats['pending_donations'] ?? 0;
+            _warehouseStock = stats['warehouse_stock'] ?? (sorted + unsorted);
+            _pendingOrders = stats['pending_orders'] ?? 0;
+            _activeRiders =
+                stats['active_riders'] ?? stats['active_staff'] ?? 0;
+            _pendingRequests =
+                stats['pending_requests'] ??
+                stats['pending_staff_requests'] ??
+                0;
             _recentOrders = data['recent_orders'] ?? [];
           });
         }
@@ -91,7 +98,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       backgroundColor: const Color(0xFFF7F9FA),
       body: Column(
         children: [
-          // Top Teal Header
           Container(
             width: double.infinity,
             padding: const EdgeInsets.only(
@@ -149,7 +155,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
             ),
           ),
 
-          // Scrollable Body
           Expanded(
             child: _isLoading
                 ? Center(
@@ -163,7 +168,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Incoming Donor Pickups Banner
                           InkWell(
                             onTap: () =>
                                 _openScreen(const ManagerDonationsScreen()),
@@ -211,7 +215,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                             ),
                           ),
 
-                          // 2x2 Summary Cards
                           Row(
                             children: [
                               Expanded(
@@ -290,7 +293,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                           ),
                           const SizedBox(height: 14),
 
-                          // Quick Actions Row 1
                           Row(
                             children: [
                               Expanded(
@@ -328,7 +330,6 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                           ),
                           const SizedBox(height: 12),
 
-                          // Quick Actions Row 2
                           Row(
                             children: [
                               Expanded(
