@@ -11,7 +11,6 @@ import 'profile.dart';
 import 'track_donations.dart';
 import '../../config.dart';
 
-
 class _Donation {
   _Donation({
     required this.donationId,
@@ -21,6 +20,8 @@ class _Donation {
     required this.unit,
     required this.status,
     required this.category,
+    required this.expiryDate,
+    required this.pickupAddress,
   });
 
   final int donationId;
@@ -30,6 +31,8 @@ class _Donation {
   final String unit;
   String status;
   final String category;
+  final String expiryDate;
+  final String pickupAddress;
 
   factory _Donation.fromJson(Map<String, dynamic> json) {
     return _Donation(
@@ -40,6 +43,8 @@ class _Donation {
       unit: json['unit'] ?? 'units',
       status: json['status'] ?? 'Pending',
       category: json['category'] ?? 'pending',
+      expiryDate: (json['expiry_date'] ?? 'N/A').toString(),
+      pickupAddress: (json['pickup_address'] ?? 'N/A').toString(),
     );
   }
 }
@@ -56,13 +61,7 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
   bool isLoading = true;
   String donorName = 'Loading...';
   int donatedTotal = 0;
-  int totalDonations = 0;
-  int pendingCount = 0;
-  int pickupsCount = 0;
-  int completedCount = 0;
-  int rejectedCount = 0;
 
-  String selectedFilter = 'all'; // 'all' | 'pending' | 'pickups' | 'completed'
   List<_Donation> myDonations = [];
 
   @override
@@ -70,6 +69,51 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
     super.initState();
     fetchDonorData();
   }
+
+  String _classifyStatus(String rawStatus, String rawCategory) {
+    final st = rawStatus.trim().toLowerCase();
+    final cat = rawCategory.trim().toLowerCase();
+
+    if (st == 'rejected' ||
+        st == 'cancelled' ||
+        st == 'declined' ||
+        cat == 'rejected') {
+      return 'rejected';
+    }
+    if (st == 'delivered' ||
+        st == 'completed' ||
+        st == 'sorted' ||
+        cat == 'completed') {
+      return 'completed';
+    }
+    if (st == 'in transit' ||
+        st == 'in_transit' ||
+        st == 'collected' ||
+        st == 'picked' ||
+        st == 'picked up' ||
+        st == 'picked_up' ||
+        st == 'pickedup' ||
+        st == 'en_route' ||
+        cat == 'pickups' ||
+        cat == 'in_transit') {
+      return 'pickups';
+    }
+    return 'pending';
+  }
+
+  int get totalDonationsCount => myDonations.length;
+
+  int get pendingDonationsCount => myDonations
+      .where((d) => _classifyStatus(d.status, d.category) == 'pending')
+      .length;
+
+  int get pickupsDonationsCount => myDonations
+      .where((d) => _classifyStatus(d.status, d.category) == 'pickups')
+      .length;
+
+  int get completedDonationsCount => myDonations
+      .where((d) => _classifyStatus(d.status, d.category) == 'completed')
+      .length;
 
   Future<void> fetchDonorData() async {
     try {
@@ -90,12 +134,7 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
           setState(() {
             donorName = data['donor_name'] ?? 'Donor';
             donatedTotal = data['total_donated'] ?? 0;
-            totalDonations = data['counts']['total'] ?? 0;
-            pendingCount = data['counts']['pending'] ?? 0;
-            pickupsCount = data['counts']['pickups'] ?? 0;
-            completedCount = data['counts']['completed'] ?? 0;
-            rejectedCount = data['counts']['rejected'] ?? 0;
-            myDonations = (data['donations'] as List)
+            myDonations = (data['donations'] as List? ?? [])
                 .map((item) => _Donation.fromJson(item))
                 .toList();
             isLoading = false;
@@ -117,22 +156,17 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
     }
   }
 
-  List<_Donation> get filteredDonations {
-    if (selectedFilter == 'all') return myDonations;
-    return myDonations.where((d) => d.category == selectedFilter).toList();
-  }
-
-  String get sectionTitle {
-    switch (selectedFilter) {
-      case 'pending':
-        return 'Pending Donations ($pendingCount)';
-      case 'pickups':
-        return 'Scheduled Pickups ($pickupsCount)';
-      case 'completed':
-        return 'Completed Donations ($completedCount)';
-      default:
-        return 'My Donations';
-    }
+  void _openFilteredDonationsScreen(String filter) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DonorFilteredDonationsScreen(
+          initialFilter: filter,
+          donations: myDonations,
+        ),
+      ),
+    );
+    fetchDonorData();
   }
 
   void _onNavTap(BuildContext context, int index) {
@@ -156,8 +190,6 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final visibleList = filteredDonations;
-
     return Scaffold(
       backgroundColor: AppPalette.white,
       body: isLoading
@@ -240,31 +272,26 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
                                     Expanded(
                                       child: _StatCard(
                                         icon: Icons.medication,
-                                        count: totalDonations,
+                                        count: totalDonationsCount,
                                         label: 'Total Donations',
                                         background: AppPalette.mint,
                                         textColor: AppPalette.teal,
-                                        isSelected: selectedFilter == 'all',
-                                        onTap: () => setState(
-                                          () => selectedFilter = 'all',
-                                        ),
+                                        onTap: () =>
+                                            _openFilteredDonationsScreen('all'),
                                       ),
                                     ),
                                     const SizedBox(width: 14),
                                     Expanded(
                                       child: _StatCard(
                                         icon: Icons.hourglass_empty,
-                                        count: pendingCount,
+                                        count: pendingDonationsCount,
                                         label: 'Pending',
                                         background: AppPalette.yellow,
                                         textColor: AppPalette.orangeText,
-                                        isSelected: selectedFilter == 'pending',
-                                        onTap: () => setState(
-                                          () => selectedFilter =
-                                              selectedFilter == 'pending'
-                                              ? 'all'
-                                              : 'pending',
-                                        ),
+                                        onTap: () =>
+                                            _openFilteredDonationsScreen(
+                                              'pending',
+                                            ),
                                       ),
                                     ),
                                   ],
@@ -275,35 +302,28 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
                                     Expanded(
                                       child: _StatCard(
                                         icon: Icons.motorcycle,
-                                        count: pickupsCount,
+                                        count: pickupsDonationsCount,
                                         label: 'Pickups',
                                         background: AppPalette.blue,
                                         textColor: AppPalette.blueText,
-                                        isSelected: selectedFilter == 'pickups',
-                                        onTap: () => setState(
-                                          () => selectedFilter =
-                                              selectedFilter == 'pickups'
-                                              ? 'all'
-                                              : 'pickups',
-                                        ),
+                                        onTap: () =>
+                                            _openFilteredDonationsScreen(
+                                              'pickups',
+                                            ),
                                       ),
                                     ),
                                     const SizedBox(width: 14),
                                     Expanded(
                                       child: _StatCard(
                                         icon: Icons.check_circle_outline,
-                                        count: completedCount,
+                                        count: completedDonationsCount,
                                         label: 'Completed',
                                         background: AppPalette.green,
                                         textColor: AppPalette.greenText,
-                                        isSelected:
-                                            selectedFilter == 'completed',
-                                        onTap: () => setState(
-                                          () => selectedFilter =
-                                              selectedFilter == 'completed'
-                                              ? 'all'
-                                              : 'completed',
-                                        ),
+                                        onTap: () =>
+                                            _openFilteredDonationsScreen(
+                                              'completed',
+                                            ),
                                       ),
                                     ),
                                   ],
@@ -338,51 +358,28 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: 24),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      sectionTitle,
-                                      style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppPalette.black,
-                                      ),
+                                const Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    'My Donations',
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppPalette.black,
                                     ),
-                                    if (selectedFilter != 'all')
-                                      InkWell(
-                                        onTap: () => setState(
-                                          () => selectedFilter = 'all',
-                                        ),
-                                        child: const Text(
-                                          'Show All',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: AppPalette.teal,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
+                                  ),
                                 ),
                                 const SizedBox(height: 12),
-                                if (visibleList.isEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 20,
-                                    ),
+                                if (myDonations.isEmpty)
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 20),
                                     child: Text(
-                                      selectedFilter == 'all'
-                                          ? 'No donations found yet.'
-                                          : 'No $selectedFilter donations found.',
-                                      style: const TextStyle(
-                                        color: AppPalette.grey,
-                                      ),
+                                      'No donations found yet.',
+                                      style: TextStyle(color: AppPalette.grey),
                                     ),
                                   )
                                 else
-                                  for (final donation in visibleList)
+                                  for (final donation in myDonations)
                                     Padding(
                                       padding: const EdgeInsets.only(
                                         bottom: 12,
@@ -419,7 +416,7 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
                         icon: Icons.home,
                         label: 'Home',
                         active: true,
-                        onTap: () => setState(() => selectedFilter = 'all'),
+                        onTap: () {},
                       ),
                       _NavButton(
                         icon: Icons.medication_outlined,
@@ -448,6 +445,171 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
   }
 }
 
+class DonorFilteredDonationsScreen extends StatefulWidget {
+  const DonorFilteredDonationsScreen({
+    super.key,
+    required this.initialFilter,
+    required this.donations,
+  });
+
+  final String initialFilter;
+  final List<_Donation> donations;
+
+  @override
+  State<DonorFilteredDonationsScreen> createState() =>
+      _DonorFilteredDonationsScreenState();
+}
+
+class _DonorFilteredDonationsScreenState
+    extends State<DonorFilteredDonationsScreen> {
+  late String _selectedFilter;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedFilter = widget.initialFilter;
+  }
+
+  String _classifyStatus(String rawStatus, String rawCategory) {
+    final st = rawStatus.trim().toLowerCase();
+    final cat = rawCategory.trim().toLowerCase();
+
+    if (st == 'rejected' ||
+        st == 'cancelled' ||
+        st == 'declined' ||
+        cat == 'rejected') {
+      return 'rejected';
+    }
+    if (st == 'delivered' ||
+        st == 'completed' ||
+        st == 'sorted' ||
+        cat == 'completed') {
+      return 'completed';
+    }
+    if (st == 'in transit' ||
+        st == 'in_transit' ||
+        st == 'collected' ||
+        st == 'picked' ||
+        st == 'picked up' ||
+        st == 'picked_up' ||
+        st == 'pickedup' ||
+        st == 'en_route' ||
+        cat == 'pickups' ||
+        cat == 'in_transit') {
+      return 'pickups';
+    }
+    return 'pending';
+  }
+
+  int _countFor(String key) {
+    if (key == 'all') return widget.donations.length;
+    return widget.donations
+        .where((d) => _classifyStatus(d.status, d.category) == key)
+        .length;
+  }
+
+  List<_Donation> get _filteredList {
+    if (_selectedFilter == 'all') return widget.donations;
+    return widget.donations
+        .where((d) => _classifyStatus(d.status, d.category) == _selectedFilter)
+        .toList();
+  }
+
+  String get _pageTitle {
+    switch (_selectedFilter) {
+      case 'pending':
+        return 'Pending Donations';
+      case 'pickups':
+        return 'Pickups / In Transit';
+      case 'completed':
+        return 'Completed Donations';
+      default:
+        return 'All My Donations';
+    }
+  }
+
+  Widget _chip(String label, String key) {
+    final bool active = _selectedFilter == key;
+    return ChoiceChip(
+      label: Text('$label (${_countFor(key)})'),
+      selected: active,
+      selectedColor: AppPalette.teal,
+      backgroundColor: AppPalette.fieldBg,
+      labelStyle: TextStyle(
+        color: active ? AppPalette.white : AppPalette.black,
+        fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+        fontSize: 12.5,
+      ),
+      onSelected: (_) => setState(() => _selectedFilter = key),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final displayed = _filteredList;
+
+    return Scaffold(
+      backgroundColor: AppPalette.white,
+      appBar: AppBar(
+        title: Text(_pageTitle),
+        backgroundColor: AppPalette.teal,
+        foregroundColor: AppPalette.white,
+        elevation: 0,
+      ),
+      body: Column(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+            child: Row(
+              children: [
+                _chip('All', 'all'),
+                const SizedBox(width: 8),
+                _chip('Pending', 'pending'),
+                const SizedBox(width: 8),
+                _chip('Pickups', 'pickups'),
+                const SizedBox(width: 8),
+                _chip('Completed', 'completed'),
+              ],
+            ),
+          ),
+          Expanded(
+            child: displayed.isEmpty
+                ? Center(
+                    child: Text(
+                      'No ${_pageTitle.toLowerCase()} found.',
+                      style: const TextStyle(color: AppPalette.grey),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.all(20),
+                    itemCount: displayed.length,
+                    itemBuilder: (context, index) {
+                      final donation = displayed[index];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: _DonationTile(
+                          donation: donation,
+                          showFullDetails: true,
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const TrackDonationScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _StatCard extends StatelessWidget {
   const _StatCard({
     required this.icon,
@@ -455,7 +617,6 @@ class _StatCard extends StatelessWidget {
     required this.label,
     required this.background,
     required this.textColor,
-    required this.isSelected,
     required this.onTap,
   });
 
@@ -464,7 +625,6 @@ class _StatCard extends StatelessWidget {
   final String label;
   final Color background;
   final Color textColor;
-  final bool isSelected;
   final VoidCallback onTap;
 
   @override
@@ -478,9 +638,6 @@ class _StatCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: background,
           borderRadius: BorderRadius.circular(20),
-          border: isSelected
-              ? Border.all(color: textColor, width: 2)
-              : Border.all(color: Colors.transparent, width: 2),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -521,23 +678,26 @@ class _StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lower = status.toLowerCase();
+    final lower = status.trim().toLowerCase();
     Color bgColor = AppPalette.yellow;
     Color txtColor = AppPalette.orangeText;
 
-    if (['completed', 'delivered', 'approved'].contains(lower)) {
+    if (['completed', 'delivered', 'sorted'].contains(lower)) {
       bgColor = AppPalette.green;
       txtColor = AppPalette.greenText;
     } else if ([
-      'assigned',
-      'riderassigned',
       'in transit',
+      'in_transit',
       'picked up',
+      'picked_up',
+      'pickedup',
+      'picked',
       'collected',
+      'en_route',
     ].contains(lower)) {
       bgColor = AppPalette.blue;
       txtColor = AppPalette.blueText;
-    } else if (lower == 'rejected') {
+    } else if (['rejected', 'cancelled', 'declined'].contains(lower)) {
       bgColor = AppPalette.pink;
       txtColor = AppPalette.redText;
     }
@@ -561,12 +721,22 @@ class _StatusChip extends StatelessWidget {
 }
 
 class _DonationTile extends StatelessWidget {
-  const _DonationTile({required this.donation, required this.onTap});
+  const _DonationTile({
+    required this.donation,
+    required this.onTap,
+    this.showFullDetails = false,
+  });
+
   final _Donation donation;
   final VoidCallback onTap;
+  final bool showFullDetails;
 
   @override
   Widget build(BuildContext context) {
+    final expiryText = donation.expiryDate.contains('T')
+        ? donation.expiryDate.split('T').first
+        : donation.expiryDate;
+
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
@@ -577,34 +747,86 @@ class _DonationTile extends StatelessWidget {
           border: Border.all(color: AppPalette.line),
           borderRadius: BorderRadius.circular(16),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    donation.medicine,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: AppPalette.black,
-                    ),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        donation.medicine,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppPalette.black,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${donation.id} · Qty: ${donation.quantity} ${donation.unit}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppPalette.grey,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
+                ),
+                _StatusChip(status: donation.status),
+                const SizedBox(width: 4),
+                const Icon(
+                  Icons.chevron_right,
+                  size: 18,
+                  color: AppPalette.grey,
+                ),
+              ],
+            ),
+            if (showFullDetails) ...[
+              const SizedBox(height: 10),
+              const Divider(height: 1),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.event_outlined,
+                    size: 15,
+                    color: AppPalette.teal,
+                  ),
+                  const SizedBox(width: 6),
                   Text(
-                    '${donation.id} · Qty: ${donation.quantity}',
+                    'Expiry: $expiryText',
                     style: const TextStyle(
-                      fontSize: 13,
-                      color: AppPalette.grey,
+                      fontSize: 12.5,
+                      color: AppPalette.black,
                     ),
                   ),
                 ],
               ),
-            ),
-            _StatusChip(status: donation.status),
-            const SizedBox(width: 4),
-            const Icon(Icons.chevron_right, size: 18, color: AppPalette.grey),
+              const SizedBox(height: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.location_on_outlined,
+                    size: 15,
+                    color: AppPalette.teal,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      donation.pickupAddress,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppPalette.grey,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

@@ -49,13 +49,20 @@ function getDistanceKm(lat1, lon1, lat2, lon2) {
     return r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function isMedMatch(invName, reqName) {
-    const a = String(invName || "").replace(/\(.*?\)/g, "").trim().toLowerCase();
-    const b = String(reqName || "").replace(/\(.*?\)/g, "").trim().toLowerCase();
-    if (!a || !b) {
+function isMedMatch(invName, reqSummary) {
+    const invClean = String(invName || "").replace(/\(.*?\)/g, "").trim().toLowerCase();
+    if (!invClean) {
         return false;
     }
-    return a.includes(b) || b.includes(a);
+
+    const parts = String(reqSummary || "").split(",");
+    for (let i = 0; i < parts.length; i++) {
+        const reqClean = parts[i].replace(/\(.*?\)/g, "").trim().toLowerCase();
+        if (reqClean && (invClean.includes(reqClean) || reqClean.includes(invClean))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function sumReadyStock(invRows, whIds, medicineName) {
@@ -109,9 +116,11 @@ async function isRiderBusy(riderId, ignoreOrderId) {
 
 async function findNearestWarehouse(currentWhId, currentCity, originLat, originLng, medName, reqQty) {
     const whRes = await queryDb(
-        "SELECT w.warehouse_id, w.city_id, c.name AS city_name, u.latitude AS mgr_lat, u.longitude AS mgr_lng FROM dbo.warehouses w LEFT JOIN dbo.cities c ON w.city_id = c.city_id LEFT JOIN dbo.users u ON w.manager_id = u.user_id"
+        "SELECT w.warehouse_id, w.city_id, w.manager_id, w.latitude AS wh_lat, w.longitude AS wh_lng, c.name AS city_name, u.latitude AS mgr_lat, u.longitude AS mgr_lng FROM dbo.warehouses w LEFT JOIN dbo.cities c ON w.city_id = c.city_id LEFT JOIN dbo.users u ON w.manager_id = u.user_id"
     );
-    const invRes = await queryDb("SELECT warehouse_id, medicine_name, quantity, status FROM dbo.inventory");
+    const invRes = await queryDb(
+        "SELECT warehouse_id, medicine_name, quantity, status FROM dbo.inventory"
+    );
 
     const origin = getCoords(originLat, originLng, currentCity);
     const allWh = whRes.recordset || [];
@@ -126,7 +135,9 @@ async function findNearestWarehouse(currentWhId, currentCity, originLat, originL
         }
 
         const avail = sumReadyStock(allInv, [wid], medName);
-        const dest = getCoords(w.mgr_lat, w.mgr_lng, w.city_name);
+        const lat = w.wh_lat !== null && w.wh_lat !== undefined ? w.wh_lat : w.mgr_lat;
+        const lng = w.wh_lng !== null && w.wh_lng !== undefined ? w.wh_lng : w.mgr_lng;
+        const dest = getCoords(lat, lng, w.city_name);
         const dist = getDistanceKm(origin.lat, origin.lng, dest.lat, dest.lng);
 
         candidates.push({
@@ -201,16 +212,6 @@ async function getManagerContext(email) {
         for (let i = 0; i < (byCity.recordset || []).length; i++) {
             whSet.add(Number(byCity.recordset[i].warehouse_id));
         }
-
-        if (whSet.size === 0) {
-            const insWh = await queryDb(
-                "INSERT INTO dbo.warehouses (city_id, manager_id) OUTPUT INSERTED.warehouse_id VALUES (@cityId, @uid)",
-                { cityId: cityId, uid: Number(mgr.user_id) }
-            );
-            if (insWh.recordset.length > 0) {
-                whSet.add(Number(insWh.recordset[0].warehouse_id));
-            }
-        }
     }
 
     const warehouseIds = Array.from(whSet);
@@ -263,17 +264,21 @@ router.get("/manager/donations/:email", async (req, res) => {
                 }
             }
 
-            const resolvedCityId = Number(
-                d.city_id || (wh ? wh.city_id : 0) || (donor ? donor.city_id : 0) || 0
-            );
-            const addrMatch =
-                ctx.city_name.length > 0 &&
-                String(d.pickup_address || "").toLowerCase().includes(ctx.city_name);
+            // Strictly scope donations to this warehouse/city (never leak another warehouse's donations)
+            const hasWh = d.warehouse_id !== null && d.warehouse_id !== undefined && Number(d.warehouse_id) > 0;
+            let belongs = false;
 
-            const belongs =
-                (ctx.city_id > 0 && resolvedCityId === ctx.city_id) ||
-                ctx.warehouse_ids.includes(Number(d.warehouse_id)) ||
-                addrMatch;
+            if (hasWh) {
+                belongs =
+                    ctx.warehouse_ids.includes(Number(d.warehouse_id)) ||
+                    (ctx.city_id > 0 && wh && Number(wh.city_id) === ctx.city_id);
+            } else {
+                const resolvedCityId = Number(d.city_id || (donor ? donor.city_id : 0) || 0);
+                const addrMatch =
+                    ctx.city_name.length > 0 &&
+                    String(d.pickup_address || "").toLowerCase().includes(ctx.city_name);
+                belongs = (ctx.city_id > 0 && resolvedCityId === ctx.city_id) || addrMatch;
+            }
 
             if (!belongs) {
                 continue;
@@ -524,11 +529,12 @@ router.get("/manager/warehouse/:email", async (req, res) => {
                 continue;
             }
 
-            const belongsToCity =
-                (ctx.city_id > 0 && Number(d.city_id) === ctx.city_id) ||
-                ctx.warehouse_ids.includes(Number(d.warehouse_id)) ||
-                (ctx.city_name.length > 0 &&
-                    String(d.pickup_address || "").toLowerCase().includes(ctx.city_name));
+            const hasWh = d.warehouse_id !== null && d.warehouse_id !== undefined && Number(d.warehouse_id) > 0;
+            const belongsToCity = hasWh
+                ? ctx.warehouse_ids.includes(Number(d.warehouse_id))
+                : (ctx.city_id > 0 && Number(d.city_id) === ctx.city_id) ||
+                  (ctx.city_name.length > 0 &&
+                      String(d.pickup_address || "").toLowerCase().includes(ctx.city_name));
 
             if (!belongsToCity) {
                 continue;
@@ -685,17 +691,22 @@ router.get("/manager/orders/:email", async (req, res) => {
                 }
             }
 
-            const whMatch =
-                ctx.warehouse_ids.length > 0 &&
-                ctx.warehouse_ids.includes(Number(o.warehouse_id));
-            const unassignedMatch = !o.warehouse_id;
-            const cityMatch =
-                ctx.city_id > 0 && ngoUser && Number(ngoUser.city_id) === ctx.city_id;
-            const addrMatch =
-                ctx.city_name.length > 0 &&
-                String(o.delivery_address || "").toLowerCase().includes(ctx.city_name);
+            // If order is assigned to a warehouse (including transferred orders), show ONLY at that warehouse
+            const hasWh = o.warehouse_id !== null && o.warehouse_id !== undefined && Number(o.warehouse_id) > 0;
+            let belongsToManager = false;
 
-            if (!whMatch && !unassignedMatch && !cityMatch && !addrMatch) {
+            if (hasWh) {
+                belongsToManager = ctx.warehouse_ids.includes(Number(o.warehouse_id));
+            } else {
+                const cityMatch =
+                    ctx.city_id > 0 && ngoUser && Number(ngoUser.city_id) === ctx.city_id;
+                const addrMatch =
+                    ctx.city_name.length > 0 &&
+                    String(o.delivery_address || "").toLowerCase().includes(ctx.city_name);
+                belongsToManager = cityMatch || addrMatch;
+            }
+
+            if (!belongsToManager) {
                 continue;
             }
 
@@ -720,12 +731,13 @@ router.get("/manager/orders/:email", async (req, res) => {
             const reqQty = Number(o.total_quantity || o.package_count || 0);
             const currentWhIds = o.warehouse_id ? [Number(o.warehouse_id)] : ctx.warehouse_ids;
             const availQty = sumReadyStock(invRows, currentWhIds, medSummary);
+            const hasSufficientStock = availQty >= reqQty;
 
             const returnedByDispatcher =
                 String(o.status || "pending").trim().toLowerCase() === "pending" &&
                 o.dispatcher_id !== null &&
                 o.dispatcher_id !== undefined;
-            const isShortStock = returnedByDispatcher || (reqQty > 0 && availQty < reqQty);
+            const isShortStock = returnedByDispatcher || !hasSufficientStock;
 
             const originLat = o.latitude !== null && o.latitude !== undefined ? o.latitude : (ngoUser ? ngoUser.latitude : null);
             const originLng = o.longitude !== null && o.longitude !== undefined ? o.longitude : (ngoUser ? ngoUser.longitude : null);
@@ -749,6 +761,7 @@ router.get("/manager/orders/:email", async (req, res) => {
                 medicine_name: medSummary,
                 quantity: reqQty,
                 available_qty: availQty,
+                can_accept: hasSufficientStock,
                 is_short_stock: isShortStock,
                 returned_by_dispatcher: returnedByDispatcher,
                 nearest_warehouse_id: nearestCandidate ? nearestCandidate.warehouse_id : null,
@@ -776,24 +789,25 @@ router.post("/manager/order-action", async (req, res) => {
     const norm = String(req.body.status || req.body.action || "").trim().toLowerCase();
 
     try {
+        const ordRes = await queryDb(
+            "SELECT TOP 1 * FROM dbo.ngo_orders WHERE order_id = @orderId",
+            { orderId: requestId }
+        );
+
+        if (ordRes.recordset.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "NGO order not found."
+            });
+        }
+
+        const ord = ordRes.recordset[0];
+
         if (
             norm === "transfer" ||
             norm === "transfer_nearest" ||
             norm === "transfer_to_nearest_warehouse"
         ) {
-            const ordRes = await queryDb(
-                "SELECT TOP 1 * FROM dbo.ngo_orders WHERE order_id = @orderId",
-                { orderId: requestId }
-            );
-
-            if (ordRes.recordset.length === 0) {
-                return res.status(404).json({
-                    success: false,
-                    message: "NGO order not found."
-                });
-            }
-
-            const ord = ordRes.recordset[0];
             let originLat = ord.latitude;
             let originLng = ord.longitude;
 
@@ -874,6 +888,22 @@ router.post("/manager/order-action", async (req, res) => {
             norm === "riderassigned" ||
             norm === "stock_verified"
         ) {
+            // Block approval if this warehouse does not have enough ready stock
+            const invRes = await queryDb(
+                "SELECT warehouse_id, medicine_name, quantity, status FROM dbo.inventory"
+            );
+            const invRows = invRes.recordset || [];
+            const reqQty = Number(ord.total_quantity || ord.package_count || 0);
+            const targetWhIds = ord.warehouse_id ? [Number(ord.warehouse_id)] : [];
+            const availQty = sumReadyStock(invRows, targetWhIds, ord.medicines_summary || "");
+
+            if (reqQty > 0 && availQty < reqQty) {
+                return res.status(400).json({
+                    success: false,
+                    message: `Insufficient stock in warehouse (Available: ${availQty}, Required: ${reqQty}). Cannot accept order.`
+                });
+            }
+
             await queryDb(
                 "UPDATE dbo.ngo_orders SET status = 'stock_verified', dispatcher_id = NULL WHERE order_id = @orderId",
                 { orderId: requestId }

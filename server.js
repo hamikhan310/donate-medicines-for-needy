@@ -12,6 +12,7 @@ app.use(express.json());
 app.use("/api", require("./api/auth/login"));
 app.use("/api", require("./api/auth/signup"));
 app.use("/api", require("./api/auth/forgot_password"));
+app.use("/api", require("./api/auth/update_profile"));
 
 // Donor Routes
 app.use("/api", require("./api/donor/donate_medicine"));
@@ -45,6 +46,7 @@ app.use("/api", require("./api/rider/profile"));
 
 // NGO Routes
 app.use("/api", require("./api/ngo/ngo"));
+app.use("/api", require("./api/ngo/ngo_profile"));
 
 // Support Routes
 app.use("/api", require("./api/support/locations"));

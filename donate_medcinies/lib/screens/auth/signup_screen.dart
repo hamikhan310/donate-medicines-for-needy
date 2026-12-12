@@ -3,7 +3,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
 import '../../theme_colors.dart';
 import '../../config.dart';
 
@@ -25,10 +27,13 @@ class _SignupScreenState extends State<SignupScreen> {
   bool isLoading = false;
   bool loadingLocations = true;
   bool fetchingCurrentAddress = false;
+  bool hidePassword = true;
 
   double? lat;
   double? lng;
   String? pickedAddress;
+  String? pickedCityValidated;
+  String? pickedProvinceValidated;
 
   final nameController = TextEditingController();
   final emailController = TextEditingController();
@@ -63,6 +68,14 @@ class _SignupScreenState extends State<SignupScreen> {
     passwordController.dispose();
     recoveryPhraseController.dispose();
     super.dispose();
+  }
+
+  void _clearPickedLocation() {
+    lat = null;
+    lng = null;
+    pickedAddress = null;
+    pickedCityValidated = null;
+    pickedProvinceValidated = null;
   }
 
   Future<void> loadLocations() async {
@@ -102,61 +115,212 @@ class _SignupScreenState extends State<SignupScreen> {
     }
   }
 
-  Future<String> _reverseGeocode(double latitude, double longitude) async {
+  String _normalize(String value) {
+    return value
+        .toLowerCase()
+        .replaceAll('district', '')
+        .replaceAll('tehsil', '')
+        .replaceAll('division', '')
+        .replaceAll('city', '')
+        .replaceAll('province', '')
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  bool _matchesLocation({
+    required String targetCity,
+    required String targetProvince,
+    required String displayName,
+    Map? addressDetails,
+  }) {
+    final normTargetCity = _normalize(targetCity);
+    final normTargetProv = _normalize(targetProvince);
+    if (normTargetCity.isEmpty) return false;
+
+    final addr = addressDetails ?? {};
+    final candidateCityFields = [
+      addr['city'],
+      addr['town'],
+      addr['village'],
+      addr['municipality'],
+      addr['county'],
+      addr['state_district'],
+      addr['suburb'],
+    ].map((e) => _normalize((e ?? '').toString())).where((s) => s.isNotEmpty);
+
+    final normDisplay = _normalize(displayName);
+
+    final cityMatched =
+        candidateCityFields.any(
+          (c) =>
+              c == normTargetCity ||
+              c.contains(normTargetCity) ||
+              normTargetCity.contains(c),
+        ) ||
+        normDisplay.contains(normTargetCity);
+
+    if (!cityMatched) return false;
+
+    if (normTargetProv.isEmpty) return true;
+
+    final rawState = _normalize((addr['state'] ?? '').toString());
+    final isIslamabad =
+        normTargetCity == 'islamabad' || normTargetProv.contains('islamabad');
+    if (!isIslamabad && rawState.isNotEmpty) {
+      final provMatched =
+          rawState == normTargetProv ||
+          rawState.contains(normTargetProv) ||
+          normTargetProv.contains(rawState) ||
+          normDisplay.contains(normTargetProv);
+      if (!provMatched) return false;
+    }
+
+    return true;
+  }
+
+  Future _reverseGeocodeDetails(double latitude, double longitude) async {
     try {
       final uri = Uri.parse(
-        'https://nominatim.openstreetmap.org/reverse?format=json&lat=$latitude&lon=$longitude',
+        'https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=$latitude&lon=$longitude&accept-language=en',
       );
       final res = await http.get(
         uri,
-        headers: {'User-Agent': 'DonateMedicinesApp/1.0'},
+        headers: {
+          'User-Agent': 'DonateMedicinesApp/1.0',
+          'Accept-Language': 'en',
+        },
       );
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         final display = (data['display_name'] ?? '').toString().trim();
-        if (display.isNotEmpty) return display;
+        final addr = data['address'] is Map
+            ? Map<String, dynamic>.from(data['address'])
+            : <String, dynamic>{};
+        return {'display_name': display, 'address': addr};
       }
     } catch (_) {}
-    return 'Map Location (${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)})';
+    return {'display_name': '', 'address': <String, dynamic>{}};
+  }
+
+  Future<LatLng?> _geocodeSelectedCity(
+    String targetCity,
+    String targetProvince,
+  ) async {
+    try {
+      final q = Uri.encodeComponent('$targetCity, $targetProvince, Pakistan');
+      final uri = Uri.parse(
+        'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=$q',
+      );
+      final res = await http.get(
+        uri,
+        headers: {
+          'User-Agent': 'DonateMedicinesApp/1.0',
+          'Accept-Language': 'en',
+        },
+      );
+      if (res.statusCode == 200) {
+        final list = jsonDecode(res.body) as List;
+        if (list.isNotEmpty) {
+          final fLat = double.tryParse('${list.first['lat']}');
+          final fLng = double.tryParse('${list.first['lon']}');
+          if (fLat != null && fLng != null) {
+            return LatLng(fLat, fLng);
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<void> useCurrentAddress() async {
+    if (selectedCity.isEmpty || province.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select province and city first.')),
+      );
+      return;
+    }
+
     setState(() => fetchingCurrentAddress = true);
     try {
-      double currentLat = 33.6844;
-      double currentLng = 73.0479;
-      String resolvedAddress = '';
+      double? currentLat;
+      double? currentLng;
+      String ipCity = '';
+      String ipRegion = '';
+      String ipCountry = '';
 
       try {
         final ipRes = await http.get(Uri.parse('https://ipapi.co/json/'));
         if (ipRes.statusCode == 200) {
           final ipData = jsonDecode(ipRes.body);
-          final parsedLat = double.tryParse('${ipData['latitude'] ?? ''}');
-          final parsedLng = double.tryParse('${ipData['longitude'] ?? ''}');
-          if (parsedLat != null && parsedLng != null) {
-            currentLat = parsedLat;
-            currentLng = parsedLng;
-          }
-          final cityPart = (ipData['city'] ?? '').toString().trim();
-          final regionPart = (ipData['region'] ?? '').toString().trim();
-          final countryPart = (ipData['country_name'] ?? '').toString().trim();
-          resolvedAddress = [
-            cityPart,
-            regionPart,
-            countryPart,
-          ].where((s) => s.isNotEmpty).join(', ');
+          currentLat = double.tryParse('${ipData['latitude'] ?? ''}');
+          currentLng = double.tryParse('${ipData['longitude'] ?? ''}');
+          ipCity = (ipData['city'] ?? '').toString().trim();
+          ipRegion = (ipData['region'] ?? '').toString().trim();
+          ipCountry = (ipData['country_name'] ?? '').toString().trim();
         }
       } catch (_) {}
 
-      if (resolvedAddress.isEmpty) {
-        resolvedAddress = await _reverseGeocode(currentLat, currentLng);
+      if (currentLat == null || currentLng == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not fetch current location. Please pick from map.',
+            ),
+          ),
+        );
+        return;
       }
 
+      final geo = await _reverseGeocodeDetails(currentLat, currentLng);
+      final reverseDisplay = (geo['display_name'] ?? '').toString().trim();
+      final reverseAddr = Map<String, dynamic>.from(geo['address'] ?? {});
+
+      final fallbackDisplay = [
+        ipCity,
+        ipRegion,
+        ipCountry,
+      ].where((s) => s.isNotEmpty).join(', ');
+
+      final finalDisplay = reverseDisplay.isNotEmpty
+          ? reverseDisplay
+          : fallbackDisplay;
+
+      final combinedAddr = <String, dynamic>{
+        ...reverseAddr,
+        if ((reverseAddr['city'] ?? '').toString().isEmpty && ipCity.isNotEmpty)
+          'city': ipCity,
+        if ((reverseAddr['state'] ?? '').toString().isEmpty &&
+            ipRegion.isNotEmpty)
+          'state': ipRegion,
+      };
+
+      final isMatch = _matchesLocation(
+        targetCity: selectedCity,
+        targetProvince: province,
+        displayName: '$finalDisplay $ipCity $ipRegion',
+        addressDetails: combinedAddr,
+      );
+
       if (!mounted) return;
+
+      if (!isMatch) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Colors.red,
+            content: Text("Selected city and selected map address don't match"),
+          ),
+        );
+        return;
+      }
+
       setState(() {
         lat = currentLat;
         lng = currentLng;
-        pickedAddress = resolvedAddress;
+        pickedAddress = finalDisplay;
+        pickedCityValidated = selectedCity;
+        pickedProvinceValidated = province;
       });
     } finally {
       if (mounted) setState(() => fetchingCurrentAddress = false);
@@ -164,26 +328,55 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Future<void> pickMapLocation() async {
-    double tempLat = lat ?? 33.6844;
-    double tempLng = lng ?? 73.0479;
+    if (selectedCity.isEmpty || province.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select province and city first.')),
+      );
+      return;
+    }
+
+    LatLng initialCenter;
+    if (lat != null &&
+        lng != null &&
+        pickedCityValidated == selectedCity &&
+        pickedProvinceValidated == province) {
+      initialCenter = LatLng(lat!, lng!);
+    } else {
+      final cityCenter = await _geocodeSelectedCity(selectedCity, province);
+      initialCenter = cityCenter ?? const LatLng(33.6844, 73.0479);
+    }
+
+    if (!mounted) return;
+
+    double tempLat = initialCenter.latitude;
+    double tempLng = initialCenter.longitude;
+    bool checkingPin = false;
+    String? dialogError;
+
+    final mapController = MapController();
     final latCtrl = TextEditingController(text: tempLat.toStringAsFixed(6));
     final lngCtrl = TextEditingController(text: tempLng.toStringAsFixed(6));
-    final searchCtrl = TextEditingController(text: selectedCity);
+    final searchCtrl = TextEditingController();
 
     final result = await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
-          void syncFromCoords(double nextLat, double nextLng) {
+          void syncFromCoords(double nextLat, double nextLng, {double? zoom}) {
             tempLat = nextLat;
             tempLng = nextLng;
+            dialogError = null;
             latCtrl.text = nextLat.toStringAsFixed(6);
             lngCtrl.text = nextLng.toStringAsFixed(6);
+            mapController.move(
+              LatLng(nextLat, nextLng),
+              zoom ?? mapController.camera.zoom,
+            );
             setDialogState(() {});
           }
 
           return AlertDialog(
-            title: Text('Pick Map Location ($selectedCity)'),
+            title: Text('Pick Location in $selectedCity, $province'),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -193,8 +386,8 @@ class _SignupScreenState extends State<SignupScreen> {
                       Expanded(
                         child: TextField(
                           controller: searchCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Search Area / Place',
+                          decoration: InputDecoration(
+                            labelText: 'Search Area in $selectedCity',
                             hintText: 'e.g. Saddar, Gulberg',
                           ),
                         ),
@@ -207,11 +400,14 @@ class _SignupScreenState extends State<SignupScreen> {
                           if (query.isEmpty) return;
                           try {
                             final uri = Uri.parse(
-                              'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${Uri.encodeComponent('$query, $selectedCity')}',
+                              'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=${Uri.encodeComponent('$query, $selectedCity, $province, Pakistan')}',
                             );
                             final res = await http.get(
                               uri,
-                              headers: {'User-Agent': 'DonateMedicinesApp/1.0'},
+                              headers: {
+                                'User-Agent': 'DonateMedicinesApp/1.0',
+                                'Accept-Language': 'en',
+                              },
                             );
                             if (res.statusCode == 200) {
                               final list = jsonDecode(res.body) as List;
@@ -223,7 +419,7 @@ class _SignupScreenState extends State<SignupScreen> {
                                   '${list.first['lon']}',
                                 );
                                 if (fLat != null && fLng != null) {
-                                  syncFromCoords(fLat, fLng);
+                                  syncFromCoords(fLat, fLng, zoom: 14);
                                 }
                               }
                             }
@@ -233,41 +429,38 @@ class _SignupScreenState extends State<SignupScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  GestureDetector(
-                    onTapDown: (details) {
-                      const boxWidth = 240.0;
-                      const boxHeight = 150.0;
-                      final dx = details.localPosition.dx.clamp(0.0, boxWidth);
-                      final dy = details.localPosition.dy.clamp(0.0, boxHeight);
-                      final normX = (dx / boxWidth) - 0.5;
-                      final normY = 0.5 - (dy / boxHeight);
-                      syncFromCoords(
-                        tempLat + (normY * 0.1),
-                        tempLng + (normX * 0.1),
-                      );
-                    },
-                    child: Container(
-                      width: 240,
-                      height: 150,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE6F2EF),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppPalette.loginTeal),
-                      ),
-                      child: const Stack(
-                        alignment: Alignment.center,
+                  SizedBox(
+                    width: 270,
+                    height: 210,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: FlutterMap(
+                        mapController: mapController,
+                        options: MapOptions(
+                          initialCenter: LatLng(tempLat, tempLng),
+                          initialZoom: 13,
+                          onTap: (_, point) {
+                            syncFromCoords(point.latitude, point.longitude);
+                          },
+                        ),
                         children: [
-                          Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.location_pin,
-                                color: Colors.red,
-                                size: 32,
-                              ),
-                              Text(
-                                'Tap map area to adjust pin',
-                                style: TextStyle(fontSize: 11),
+                          TileLayer(
+                            urlTemplate:
+                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName:
+                                'com.example.donate_medcinies',
+                          ),
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: LatLng(tempLat, tempLng),
+                                width: 40,
+                                height: 40,
+                                child: const Icon(
+                                  Icons.location_pin,
+                                  color: Colors.red,
+                                  size: 36,
+                                ),
                               ),
                             ],
                           ),
@@ -292,30 +485,95 @@ class _SignupScreenState extends State<SignupScreen> {
                     ),
                     decoration: const InputDecoration(labelText: 'Longitude'),
                   ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.red.shade200),
+                      ),
+                      child: Text(
+                        dialogError!,
+                        style: const TextStyle(
+                          color: Colors.red,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(ctx),
+                onPressed: checkingPin ? null : () => Navigator.pop(ctx),
                 child: const Text('Cancel'),
               ),
               ElevatedButton(
-                onPressed: () async {
-                  final parsedLat = double.tryParse(latCtrl.text.trim());
-                  final parsedLng = double.tryParse(lngCtrl.text.trim());
-                  if (parsedLat != null && parsedLng != null) {
-                    final addr = await _reverseGeocode(parsedLat, parsedLng);
-                    if (ctx.mounted) {
-                      Navigator.pop(ctx, {
-                        'lat': parsedLat,
-                        'lng': parsedLng,
-                        'address': addr,
-                      });
-                    }
-                  }
-                },
-                child: const Text('Confirm Pin'),
+                onPressed: checkingPin
+                    ? null
+                    : () async {
+                        final parsedLat = double.tryParse(latCtrl.text.trim());
+                        final parsedLng = double.tryParse(lngCtrl.text.trim());
+                        if (parsedLat == null || parsedLng == null) {
+                          setDialogState(() {
+                            dialogError = 'Enter valid latitude and longitude.';
+                          });
+                          return;
+                        }
+
+                        setDialogState(() {
+                          checkingPin = true;
+                          dialogError = null;
+                        });
+
+                        final geo = await _reverseGeocodeDetails(
+                          parsedLat,
+                          parsedLng,
+                        );
+                        final display = (geo['display_name'] ?? '')
+                            .toString()
+                            .trim();
+                        final addrDetails = Map<String, dynamic>.from(
+                          geo['address'] ?? {},
+                        );
+
+                        final isMatch = _matchesLocation(
+                          targetCity: selectedCity,
+                          targetProvince: province,
+                          displayName: display,
+                          addressDetails: addrDetails,
+                        );
+
+                        if (!ctx.mounted) return;
+
+                        if (!isMatch) {
+                          setDialogState(() {
+                            checkingPin = false;
+                            dialogError =
+                                "Selected city and selected map address don't match";
+                          });
+                          return;
+                        }
+
+                        Navigator.pop(ctx, {
+                          'lat': parsedLat,
+                          'lng': parsedLng,
+                          'address': display.isNotEmpty
+                              ? display
+                              : '$selectedCity, $province',
+                        });
+                      },
+                child: checkingPin
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Confirm Pin'),
               ),
             ],
           );
@@ -328,6 +586,8 @@ class _SignupScreenState extends State<SignupScreen> {
         lat = result['lat'] as double;
         lng = result['lng'] as double;
         pickedAddress = result['address'] as String;
+        pickedCityValidated = selectedCity;
+        pickedProvinceValidated = province;
       });
     }
   }
@@ -373,15 +633,28 @@ class _SignupScreenState extends State<SignupScreen> {
       return;
     }
 
-    if (needsLocation && (address.isEmpty || lat == null || lng == null)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Please pick location from map or use current address!',
+    if (needsLocation) {
+      if (address.isEmpty || lat == null || lng == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Please pick location from map or use current address!',
+            ),
           ),
-        ),
-      );
-      return;
+        );
+        return;
+      }
+
+      if (pickedCityValidated != selectedCity ||
+          pickedProvinceValidated != province) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Colors.red,
+            content: Text("Selected city and selected map address don't match"),
+          ),
+        );
+        return;
+      }
     }
 
     setState(() => isLoading = true);
@@ -432,6 +705,7 @@ class _SignupScreenState extends State<SignupScreen> {
     String hint,
     TextEditingController ctrl, {
     bool obscure = false,
+    Widget? suffixIcon,
     TextInputType? keyboardType,
     List<TextInputFormatter>? inputFormatters,
   }) {
@@ -448,6 +722,7 @@ class _SignupScreenState extends State<SignupScreen> {
         inputFormatters: inputFormatters,
         decoration: InputDecoration(
           hintText: hint,
+          suffixIcon: suffixIcon,
           border: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 14,
@@ -521,6 +796,7 @@ class _SignupScreenState extends State<SignupScreen> {
                             province = v!;
                             final list = citiesByProvince[province] ?? [];
                             city = list.isNotEmpty ? list.first : '';
+                            _clearPickedLocation();
                           });
                         }),
                       ],
@@ -536,7 +812,10 @@ class _SignupScreenState extends State<SignupScreen> {
                         _dropdown(
                           cityList,
                           selectedCity,
-                          (v) => setState(() => city = v!),
+                          (v) => setState(() {
+                            city = v!;
+                            _clearPickedLocation();
+                          }),
                         ),
                       ],
                     ),
@@ -631,7 +910,17 @@ class _SignupScreenState extends State<SignupScreen> {
 
             const Text('Password'),
             const SizedBox(height: 6),
-            _field('Password', passwordController, obscure: true),
+            _field(
+              'Password',
+              passwordController,
+              obscure: hidePassword,
+              suffixIcon: IconButton(
+                icon: Icon(
+                  hidePassword ? Icons.visibility_off : Icons.visibility,
+                ),
+                onPressed: () => setState(() => hidePassword = !hidePassword),
+              ),
+            ),
 
             const Text('Recovery Phrase'),
             const SizedBox(height: 6),

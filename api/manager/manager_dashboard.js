@@ -74,23 +74,25 @@ router.get("/manager/dashboard/:email", async (req, res) => {
         let pendingDonationsCount = 0;
         for (let i = 0; i < donations.length; i++) {
             const d = donations[i];
-            let donorCityId = 0;
-            for (let u = 0; u < users.length; u++) {
-                if (Number(users[u].user_id) === Number(d.donor_id)) {
-                    donorCityId = Number(users[u].city_id || 0);
-                    break;
+            const hasWh = d.warehouse_id !== null && d.warehouse_id !== undefined && Number(d.warehouse_id) > 0;
+            let inCity = false;
+
+            if (hasWh) {
+                inCity = ctx.warehouse_ids.includes(Number(d.warehouse_id));
+            } else {
+                let donorCityId = 0;
+                for (let u = 0; u < users.length; u++) {
+                    if (Number(users[u].user_id) === Number(d.donor_id)) {
+                        donorCityId = Number(users[u].city_id || 0);
+                        break;
+                    }
                 }
+                const resolvedCityId = Number(d.city_id || donorCityId || 0);
+                const addrMatch =
+                    cityLower.length > 0 &&
+                    String(d.pickup_address || "").toLowerCase().includes(cityLower);
+                inCity = (ctx.city_id > 0 && resolvedCityId === ctx.city_id) || addrMatch;
             }
-
-            const resolvedCityId = Number(d.city_id || donorCityId || 0);
-            const addrMatch =
-                cityLower.length > 0 &&
-                String(d.pickup_address || "").toLowerCase().includes(cityLower);
-
-            const inCity =
-                (ctx.city_id > 0 && resolvedCityId === ctx.city_id) ||
-                ctx.warehouse_ids.includes(Number(d.warehouse_id)) ||
-                addrMatch;
 
             const st = String(d.status || "").trim().toLowerCase();
             if (inCity && (st === "" || st === "pending")) {
@@ -117,13 +119,13 @@ router.get("/manager/dashboard/:email", async (req, res) => {
         let pendingOrdersCount = 0;
         for (let i = 0; i < orders.length; i++) {
             const o = orders[i];
-            const whMatch = ctx.warehouse_ids.includes(Number(o.warehouse_id));
-            const addrMatch =
-                !o.warehouse_id &&
-                cityLower.length > 0 &&
-                String(o.delivery_address || "").toLowerCase().includes(cityLower);
+            const hasWh = o.warehouse_id !== null && o.warehouse_id !== undefined && Number(o.warehouse_id) > 0;
+            const belongs = hasWh
+                ? ctx.warehouse_ids.includes(Number(o.warehouse_id))
+                : cityLower.length > 0 &&
+                  String(o.delivery_address || "").toLowerCase().includes(cityLower);
 
-            if (whMatch || addrMatch) {
+            if (belongs) {
                 cityOrders.push(o);
                 const st = String(o.status || "").trim().toLowerCase();
                 if (

@@ -1,3 +1,5 @@
+// lib/screens/rider/pickup_details_screen.dart
+
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -450,7 +452,7 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                           children: [
                             TileLayer(
                               urlTemplate:
-                                  'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                  'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?lang=en',
                               userAgentPackageName:
                                   'com.example.donate_medicines',
                             ),

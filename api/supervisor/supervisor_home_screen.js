@@ -5,44 +5,86 @@ const { queryDb } = require("../../db");
 router.get("/supervisor-home", async (req, res) => {
     try {
         const mgrRoleRes = await queryDb(
-            "SELECT TOP 1 role_id FROM dbo.roles WHERE LOWER(role_name) = 'manager'"
+            "SELECT role_id FROM dbo.roles WHERE LOWER(LTRIM(RTRIM(role_name))) IN ('manager', 'warehouse manager')"
         );
-        const mgrRoleId = mgrRoleRes.recordset[0] ? Number(mgrRoleRes.recordset[0].role_id) : 0;
-
-        let activeManagers = 0;
-        let pendingManagers = 0;
-
-        if (mgrRoleId > 0) {
-            const activeMgrRes = await queryDb(
-                "SELECT COUNT(*) AS cnt FROM dbo.users WHERE role_id = @roleId AND LOWER(approval_status) = 'approved' AND is_active = 1",
-                { roleId: mgrRoleId }
-            );
-            activeManagers = Number(activeMgrRes.recordset[0]?.cnt || 0);
-
-            const pendingMgrRes = await queryDb(
-                "SELECT COUNT(*) AS cnt FROM dbo.users WHERE role_id = @roleId AND LOWER(approval_status) = 'pending'",
-                { roleId: mgrRoleId }
-            );
-            pendingManagers = Number(pendingMgrRes.recordset[0]?.cnt || 0);
+        const mgrRoleIds = [];
+        for (let i = 0; i < (mgrRoleRes.recordset || []).length; i++) {
+            mgrRoleIds.push(Number(mgrRoleRes.recordset[i].role_id));
         }
 
-        const whRes = await queryDb("SELECT COUNT(*) AS cnt FROM dbo.warehouses");
-        const donRes = await queryDb("SELECT COUNT(*) AS cnt FROM dbo.donations");
-        const ordRes = await queryDb("SELECT COUNT(*) AS cnt FROM dbo.ngo_orders");
-        const trRes = await queryDb("SELECT COUNT(*) AS cnt FROM dbo.stock_transfers");
-        const invRes = await queryDb("SELECT ISNULL(SUM(quantity), 0) AS total_stock FROM dbo.inventory");
+        const citiesRes = await queryDb(
+            "SELECT city_id, name FROM dbo.cities ORDER BY name ASC"
+        );
+        const usersRes = await queryDb(
+            "SELECT user_id, full_name, role_id, city_id, approval_status, is_active FROM dbo.users"
+        );
+        const trRes = await queryDb(
+            "SELECT COUNT(*) AS cnt FROM dbo.stock_transfers"
+        );
+
+        const cities = citiesRes.recordset || [];
+        const users = usersRes.recordset || [];
+        const cityTransfersCount = Number(trRes.recordset[0]?.cnt || 0);
+
+        let activeManagersCount = 0;
+        let managerRequestsCount = 0;
+
+        for (let i = 0; i < users.length; i++) {
+            const u = users[i];
+            if (!mgrRoleIds.includes(Number(u.role_id))) {
+                continue;
+            }
+            const st = String(u.approval_status || "").trim().toLowerCase();
+            const isAct = u.is_active === 1 || u.is_active === true;
+
+            if (st === "approved" && isAct) {
+                activeManagersCount = activeManagersCount + 1;
+            } else if (st === "pending") {
+                managerRequestsCount = managerRequestsCount + 1;
+            }
+        }
+
+        const cityList = [];
+        for (let i = 0; i < cities.length; i++) {
+            const c = cities[i];
+            const cid = Number(c.city_id);
+            let assignedManager = "Not Assigned";
+            let pendingInCity = 0;
+
+            for (let u = 0; u < users.length; u++) {
+                const usr = users[u];
+                if (
+                    Number(usr.city_id || 0) === cid &&
+                    mgrRoleIds.includes(Number(usr.role_id))
+                ) {
+                    const st = String(usr.approval_status || "").trim().toLowerCase();
+                    const isAct = usr.is_active === 1 || usr.is_active === true;
+
+                    if (st === "approved" && isAct) {
+                        assignedManager = usr.full_name || "Assigned";
+                    } else if (st === "pending") {
+                        pendingInCity = pendingInCity + 1;
+                    }
+                }
+            }
+
+            cityList.push({
+                city_id: cid,
+                city_name: c.name,
+                manager_name: assignedManager,
+                pending_count: pendingInCity
+            });
+        }
 
         return res.status(200).json({
             success: true,
-            stats: {
-                active_managers: activeManagers,
-                pending_manager_requests: pendingManagers,
-                total_warehouses: Number(whRes.recordset[0]?.cnt || 0),
-                total_donations: Number(donRes.recordset[0]?.cnt || 0),
-                total_ngo_orders: Number(ordRes.recordset[0]?.cnt || 0),
-                total_transfers: Number(trRes.recordset[0]?.cnt || 0),
-                total_stock_units: Number(invRes.recordset[0]?.total_stock || 0)
-            }
+            counts: {
+                cities: cities.length,
+                active_managers: activeManagersCount,
+                manager_requests: managerRequestsCount,
+                city_transfers: cityTransfersCount
+            },
+            cities: cityList
         });
     } catch (err) {
         return res.status(500).json({

@@ -7,22 +7,12 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import '../../theme_colors.dart';
+import '../../session.dart';
 import 'request_sent_screen.dart';
 import '../../config.dart';
 
 class BulkRequisitionScreen extends StatefulWidget {
-  final String ngoName;
-  final String ngoEmail;
-  final bool isTab;
-  final VoidCallback? onSubmitted;
-
-  const BulkRequisitionScreen({
-    super.key,
-    required this.ngoName,
-    required this.ngoEmail,
-    this.isTab = false,
-    this.onSubmitted,
-  });
+  const BulkRequisitionScreen({super.key});
 
   @override
   State<BulkRequisitionScreen> createState() => _BulkRequisitionScreenState();
@@ -32,6 +22,9 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
   final String baseUrl = ApiConfig.baseUrl;
   List<dynamic> availableMedicines = [];
   List<dynamic> requisitionItems = [];
+
+  String ngoEmail = '';
+  String ngoName = 'NGO';
 
   bool isLoadingMeds = true;
   bool isSubmitting = false;
@@ -56,8 +49,7 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
   @override
   void initState() {
     super.initState();
-    _fetchMedicines();
-    _fetchSavedLocation();
+    _initUserAndData();
   }
 
   @override
@@ -65,6 +57,18 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
     reasonController.dispose();
     _mapController.dispose();
     super.dispose();
+  }
+
+  Future<void> _initUserAndData() async {
+    if (UserSession.loggedInEmail == null ||
+        UserSession.loggedInEmail!.isEmpty) {
+      await UserSession.loadSession();
+    }
+    ngoEmail = (UserSession.loggedInEmail ?? '').trim();
+    if (ngoEmail.contains('@')) {
+      ngoName = ngoEmail.split('@')[0];
+    }
+    await Future.wait([_fetchMedicines(), _fetchSavedLocation()]);
   }
 
   Future<void> _fetchMedicines() async {
@@ -121,8 +125,9 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
   }
 
   Future<void> _fetchSavedLocation() async {
+    if (ngoEmail.isEmpty) return;
     try {
-      final email = Uri.encodeComponent(widget.ngoEmail.trim());
+      final email = Uri.encodeComponent(ngoEmail);
       final res = await http.get(
         Uri.parse('$baseUrl/api/ngo/saved-location?email=$email'),
       );
@@ -131,10 +136,14 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
         if (data['success'] == true) {
           final addr = (data['address'] ?? '').toString().trim();
           final city = (data['city_name'] ?? 'Lahore').toString().trim();
+          final fetchedName = (data['full_name'] ?? data['ngo_name'] ?? '')
+              .toString()
+              .trim();
           final lat = double.tryParse('${data['latitude'] ?? ''}');
           final lng = double.tryParse('${data['longitude'] ?? ''}');
 
           setState(() {
+            if (fetchedName.isNotEmpty) ngoName = fetchedName;
             savedAddress = addr;
             if (city.isNotEmpty) savedCity = city;
             if (lat != null && lng != null) {
@@ -173,11 +182,14 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
   Future<String> _reverseGeocode(double latitude, double longitude) async {
     try {
       final url = Uri.parse(
-        'https://nominatim.openstreetmap.org/reverse?format=json&lat=$latitude&lon=$longitude',
+        'https://nominatim.openstreetmap.org/reverse?format=json&lat=$latitude&lon=$longitude&accept-language=en',
       );
       final res = await http.get(
         url,
-        headers: {'User-Agent': 'DonateMedicinesApp/1.0'},
+        headers: {
+          'User-Agent': 'DonateMedicinesApp/1.0',
+          'Accept-Language': 'en',
+        },
       );
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -508,8 +520,8 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
         Uri.parse('$baseUrl/api/ngo/requisition'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
-          'email': widget.ngoEmail,
-          'ngo_name': widget.ngoName,
+          'email': ngoEmail,
+          'ngo_name': ngoName,
           'items': requisitionItems,
           'medicines_summary': medsSummary,
           'reason': reasonText,
@@ -521,7 +533,7 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
 
       Map createdOrder = {
         'order_code': '#NGO205',
-        'ngo_name': widget.ngoName,
+        'ngo_name': ngoName,
         'city': savedCity,
         'medicines_summary': medsSummary,
         'reason': reasonText,
@@ -551,10 +563,13 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
         ),
       );
 
-      if (widget.isTab && widget.onSubmitted != null) {
-        widget.onSubmitted!();
-      } else if (mounted) {
+      if (mounted && Navigator.canPop(context)) {
         Navigator.pop(context, true);
+      } else if (mounted) {
+        setState(() {
+          requisitionItems.clear();
+          reasonController.clear();
+        });
       }
     } catch (e) {
       if (mounted) {
@@ -610,6 +625,7 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
   Widget build(BuildContext context) {
     final mapCenter =
         pickedLatLng ?? savedLatLng ?? const LatLng(33.6844, 73.0479);
+    final canPop = Navigator.canPop(context);
 
     return Scaffold(
       backgroundColor: AppPalette.white,
@@ -622,7 +638,7 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
               // Header
               Row(
                 children: [
-                  if (!widget.isTab) ...[
+                  if (canPop) ...[
                     InkWell(
                       onTap: () => Navigator.pop(context),
                       borderRadius: BorderRadius.circular(12),

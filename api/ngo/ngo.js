@@ -272,16 +272,23 @@ router.get("/ngo/dashboard", async (req, res) => {
         let inTransitCount = 0;
 
         for (let i = 0; i < orders.length; i++) {
-            const st = String(orders[i].status || "").toLowerCase();
-            if (st === "delivered") {
+            const st = String(orders[i].status || "").trim().toLowerCase();
+
+            if (st === "delivered" || st === "completed") {
                 deliveredCount = deliveredCount + 1;
             } else if (
+                st === "rejected" ||
+                st === "cancelled" ||
+                st === "declined"
+            ) {
+                continue;
+            } else if (
                 st === "in transit" ||
-                st === "dispatched" ||
-                st === "riderassigned" ||
-                st === "packed" ||
-                st === "van prepared" ||
-                st === "van_prepared" ||
+                st === "in_transit" ||
+                st === "collected" ||
+                st === "picked" ||
+                st === "picked_up" ||
+                st === "pickedup" ||
                 st === "en_route"
             ) {
                 inTransitCount = inTransitCount + 1;
@@ -512,56 +519,6 @@ router.post("/ngo/requisition", async (req, res) => {
                 longitude: finalLng,
                 status: orderStatus
             }
-        });
-    } catch (err) {
-        return res.status(500).json({
-            success: false,
-            message: err.message
-        });
-    }
-});
-
-router.get("/ngo-profile", async (req, res) => {
-    const email = String(req.query.email || "").trim().toLowerCase();
-
-    try {
-        const userRes = await queryDb(
-            "SELECT TOP 1 u.full_name, u.email, u.phone, u.created_at, c.name AS city_name FROM dbo.users u LEFT JOIN dbo.cities c ON u.city_id = c.city_id WHERE LOWER(u.email) = @email",
-            { email: email }
-        );
-
-        if (userRes.recordset.length === 0) {
-            return res.status(404).json({
-                success: false,
-                message: "NGO account not found."
-            });
-        }
-
-        const u = userRes.recordset[0];
-        const oRes = await queryDb(
-            "SELECT COUNT(*) AS cnt FROM dbo.ngo_orders WHERE LOWER(ngo_email) = @email",
-            { email: email }
-        );
-
-        let memberSince = "N/A";
-        if (u.created_at) {
-            memberSince = new Date(u.created_at).toLocaleDateString("en-GB", {
-                day: "2-digit",
-                month: "short",
-                year: "numeric"
-            });
-        }
-
-        return res.status(200).json({
-            success: true,
-            full_name: u.full_name || "NGO Organization",
-            email: u.email || "",
-            phone: u.phone || "N/A",
-            city: u.city_name || "N/A",
-            member_since: memberSince,
-            role: "NGO",
-            stat_label: "Total Orders",
-            stat_value: `${oRes.recordset[0]?.cnt || 0} orders`
         });
     } catch (err) {
         return res.status(500).json({

@@ -5,7 +5,6 @@ const { queryDb } = require("../../db");
 async function handleLogin(req, res) {
     const email = String(req.body.email || "").trim().toLowerCase();
     const password = String(req.body.password || "");
-    const selectedRole = String(req.body.role || req.body.selected_role || "").trim().toLowerCase();
 
     try {
         const userResult = await queryDb(
@@ -39,25 +38,13 @@ async function handleLogin(req, res) {
             dbRoleName = String(roleResult.recordset[0].role_name || "").trim().toLowerCase();
         }
 
-        if (selectedRole) {
-            const isSupMatch =
-                (selectedRole === "supervisor" || selectedRole === "admin") &&
-                (dbRoleName === "supervisor" || dbRoleName === "admin");
-
-            if (!isSupMatch && selectedRole !== dbRoleName) {
-                return res.status(403).json({
-                    success: false,
-                    message: `This account is registered as ${dbRoleName}, not ${selectedRole}.`
-                });
-            }
-        }
-
         const status = String(user.approval_status || "pending").toLowerCase();
         const isActive = user.is_active === 1 || user.is_active === true;
 
         if (status !== "approved" || !isActive) {
             return res.status(403).json({
                 success: false,
+                role: dbRoleName,
                 approval_status: status !== "approved" ? status : "inactive"
             });
         }

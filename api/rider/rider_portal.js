@@ -27,7 +27,7 @@ router.get("/rider/portal", async (req, res) => {
                 { riderId: riderId }
             );
             ordRes = await queryDb(
-                "SELECT o.order_id, o.order_code, o.ngo_name, o.medicines_summary, o.total_quantity, o.delivery_address, o.latitude, o.longitude, o.handover_slot, o.status, u.phone AS ngo_phone FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id WHERE o.rider_id = @riderId ORDER BY o.order_id DESC",
+                "SELECT o.order_id, o.order_code, o.warehouse_id, o.ngo_name, o.medicines_summary, o.total_quantity, o.delivery_address, o.latitude, o.longitude, o.handover_slot, o.status, u.phone AS ngo_phone FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id WHERE o.rider_id = @riderId ORDER BY o.order_id DESC",
                 { riderId: riderId }
             );
         } else {
@@ -35,7 +35,7 @@ router.get("/rider/portal", async (req, res) => {
                 "SELECT d.donation_id, d.medicine_name, d.quantity, d.pickup_address, d.pickup_lat, d.pickup_lng, d.notes, d.status, u.full_name AS donor_name, u.phone AS donor_phone FROM dbo.donations d LEFT JOIN dbo.users u ON d.donor_id = u.user_id ORDER BY d.donation_id DESC"
             );
             ordRes = await queryDb(
-                "SELECT o.order_id, o.order_code, o.ngo_name, o.medicines_summary, o.total_quantity, o.delivery_address, o.latitude, o.longitude, o.handover_slot, o.status, u.phone AS ngo_phone FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id ORDER BY o.order_id DESC"
+                "SELECT o.order_id, o.order_code, o.warehouse_id, o.ngo_name, o.medicines_summary, o.total_quantity, o.delivery_address, o.latitude, o.longitude, o.handover_slot, o.status, u.phone AS ngo_phone FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id ORDER BY o.order_id DESC"
             );
         }
 
@@ -58,9 +58,8 @@ router.get("/rider/portal", async (req, res) => {
                 st === "delivered" ||
                 st === "completed";
 
-            const row = {
+            const donationRow = {
                 task_type: "donation",
-                record_id: d.donation_id,
                 donation_id: d.donation_id,
                 code: "#D" + d.donation_id,
                 medicine_name: d.medicine_name || "Medicine",
@@ -76,9 +75,9 @@ router.get("/rider/portal", async (req, res) => {
             };
 
             if (isPicked) {
-                deliveriesList.push(row);
+                deliveriesList.push(donationRow);
             } else {
-                pickupsList.push(row);
+                pickupsList.push(donationRow);
             }
         }
 
@@ -103,11 +102,9 @@ router.get("/rider/portal", async (req, res) => {
                 }
             }
 
-            const row = {
+            const ngoOrderRow = {
                 task_type: "ngo_order",
-                record_id: o.order_id,
                 order_id: o.order_id,
-                donation_id: o.order_id,
                 code: o.order_code || "#NGO-" + o.order_id,
                 medicine_name: o.medicines_summary || "Medicine Request",
                 quantity: Number(o.total_quantity || 0),
@@ -127,9 +124,9 @@ router.get("/rider/portal", async (req, res) => {
             };
 
             if (isPickedFromWarehouse) {
-                deliveriesList.push(row);
+                deliveriesList.push(ngoOrderRow);
             } else {
-                pickupsList.push(row);
+                pickupsList.push(ngoOrderRow);
             }
         }
 

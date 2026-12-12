@@ -8,6 +8,7 @@ import '../../session.dart';
 import '../../theme_colors.dart';
 import '../auth/login_screen.dart';
 import '../../config.dart';
+import '../auth/update_profile_screen.dart';
 
 class StaffProfileScreen extends StatefulWidget {
   const StaffProfileScreen({super.key});
@@ -27,6 +28,10 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
   String statLabel = 'Sorted Stock';
   String statValue = '0 units';
   String role = 'Staff';
+  String warehouseName = 'N/A';
+  String warehouseAddress = 'N/A';
+  String warehouseMapAddress = '';
+  String warehouseCoordinates = 'N/A';
 
   @override
   void initState() {
@@ -78,14 +83,20 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
         final data = jsonDecode(response.body);
         if (data['success'] == true) {
           setState(() {
-            fullName = data['full_name'] ?? 'Staff';
-            email = data['email'] ?? currentEmail;
-            phone = data['phone'] ?? 'N/A';
-            city = data['city'] ?? 'N/A';
-            memberSince = data['member_since'] ?? 'N/A';
-            statLabel = data['stat_label'] ?? 'Sorted Stock';
-            statValue = data['stat_value'] ?? '0 units';
-            role = data['role'] ?? role;
+            fullName = (data['full_name'] ?? 'Staff').toString();
+            email = (data['email'] ?? currentEmail).toString();
+            phone = (data['phone'] ?? 'N/A').toString();
+            city = (data['city'] ?? 'N/A').toString();
+            memberSince = (data['member_since'] ?? 'N/A').toString();
+            statLabel = (data['stat_label'] ?? 'Sorted Stock').toString();
+            statValue = (data['stat_value'] ?? '0 units').toString();
+            role = (data['role'] ?? role).toString();
+            warehouseName = (data['warehouse_name'] ?? 'N/A').toString();
+            warehouseAddress = (data['warehouse_address'] ?? 'N/A').toString();
+            warehouseMapAddress = (data['warehouse_map_address'] ?? '')
+                .toString();
+            warehouseCoordinates = (data['warehouse_coordinates'] ?? 'N/A')
+                .toString();
             isLoading = false;
           });
           return;
@@ -94,6 +105,18 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
       setState(() => isLoading = false);
     } catch (_) {
       if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  Future<void> openUpdateProfile() async {
+    final updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (context) => const UpdateProfileScreen()),
+    );
+
+    if (updated == true && mounted) {
+      setState(() => isLoading = true);
+      await fetchProfileData();
     }
   }
 
@@ -264,7 +287,70 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 30),
+                            const SizedBox(height: 18),
+                            const Text(
+                              'Assigned Warehouse',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Card(
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                side: const BorderSide(color: AppPalette.line),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  children: [
+                                    _DetailRow(
+                                      label: 'Warehouse',
+                                      value: warehouseName,
+                                    ),
+                                    const Divider(),
+                                    _DetailRow(
+                                      label: 'Address',
+                                      value: warehouseAddress,
+                                    ),
+                                    if (warehouseMapAddress.isNotEmpty) ...[
+                                      const Divider(),
+                                      _DetailRow(
+                                        label: 'Map Address',
+                                        value: warehouseMapAddress,
+                                      ),
+                                    ],
+                                    const Divider(),
+                                    _DetailRow(
+                                      label: 'Coordinates',
+                                      value: warehouseCoordinates,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: openUpdateProfile,
+                                icon: const Icon(Icons.edit),
+                                label: const Text('Update Profile'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppPalette.teal,
+                                  foregroundColor: AppPalette.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
                             InkWell(
                               onTap: _handleLogout,
                               child: Container(
@@ -319,18 +405,23 @@ class _DetailRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             label,
             style: const TextStyle(color: AppPalette.grey, fontSize: 14),
           ),
-          Text(
-            value,
-            style: const TextStyle(
-              color: AppPalette.black,
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                color: AppPalette.black,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
         ],

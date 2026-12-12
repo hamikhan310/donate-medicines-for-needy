@@ -1,3 +1,5 @@
+// lib/screens/rider/rider_dashboard.dart
+
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -32,6 +34,7 @@ class _RiderDashboardState extends State<RiderDashboard> {
 
   List pickups = [];
   List deliveries = [];
+  List allTasks = [];
 
   @override
   void initState() {
@@ -51,6 +54,28 @@ class _RiderDashboardState extends State<RiderDashboard> {
             prefs.getString('loggedInEmail') ??
             '')
         .trim();
+  }
+
+  String _taskKey(Map item) {
+    final type = (item['task_type'] ?? 'donation').toString();
+    final id = item['donation_id'] ?? item['order_id'] ?? item['code'] ?? '';
+    return '${type}_$id';
+  }
+
+  List _buildMergedTasks(List pList, List dList) {
+    final Map<String, Map> merged = {};
+    for (final raw in pList) {
+      final m = Map.from(raw);
+      merged[_taskKey(m)] = m;
+    }
+    for (final raw in dList) {
+      final m = Map.from(raw);
+      final k = _taskKey(m);
+      if (!merged.containsKey(k) || m['status'] == 'delivered') {
+        merged[k] = m;
+      }
+    }
+    return merged.values.toList();
   }
 
   Future<void> _loadDashboard() async {
@@ -90,17 +115,30 @@ class _RiderDashboardState extends State<RiderDashboard> {
       if (response.statusCode == 200 && data['success'] == true) {
         final r = data['rider'] ?? {};
         final stats = data['stats'] ?? {};
+        final fetchedPickups = List.from(data['pickups'] ?? []);
+        final fetchedDeliveries = List.from(data['deliveries'] ?? []);
+        final fetchedAll = data['all_tasks'] != null
+            ? List.from(data['all_tasks'])
+            : _buildMergedTasks(fetchedPickups, fetchedDeliveries);
+
         setState(() {
           riderName = (r['full_name'] ?? 'Rider').toString();
           riderEmail = (r['email'] ?? email).toString();
 
-          todaysTasks = stats['todays_tasks'] ?? 0;
-          assignedCount = stats['assigned'] ?? 0;
-          completedCount = stats['completed'] ?? 0;
-          deliveredCount = stats['delivered'] ?? 0;
+          pickups = fetchedPickups;
+          deliveries = fetchedDeliveries;
+          allTasks = fetchedAll;
 
-          pickups = List.from(data['pickups'] ?? []);
-          deliveries = List.from(data['deliveries'] ?? []);
+          todaysTasks = stats['todays_tasks'] ?? fetchedAll.length;
+          assignedCount =
+              stats['assigned'] ??
+              fetchedAll.where((t) => t['status'] != 'delivered').length;
+          completedCount =
+              stats['completed'] ??
+              fetchedAll.where((t) => t['status'] == 'delivered').length;
+          deliveredCount =
+              stats['delivered'] ??
+              fetchedAll.where((t) => t['status'] == 'delivered').length;
         });
       } else {
         setState(() {
@@ -117,6 +155,17 @@ class _RiderDashboardState extends State<RiderDashboard> {
     } finally {
       if (mounted) setState(() => isLoading = false);
     }
+  }
+
+  Future<void> _openFilteredTasksScreen(String filter) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            RiderFilteredTasksScreen(initialFilter: filter, tasks: allTasks),
+      ),
+    );
+    await _loadDashboard();
   }
 
   Future<void> _openTaskDetails(Map item) async {
@@ -367,7 +416,7 @@ class _RiderDashboardState extends State<RiderDashboard> {
                             label: "Today's Tasks",
                             background: AppPalette.mint,
                             textColor: AppPalette.teal,
-                            onTap: () => setState(() => _selectedIndex = 1),
+                            onTap: () => _openFilteredTasksScreen('all'),
                           ),
                         ),
                         const SizedBox(width: 14),
@@ -378,7 +427,7 @@ class _RiderDashboardState extends State<RiderDashboard> {
                             label: 'Assigned',
                             background: AppPalette.yellow,
                             textColor: AppPalette.orangeText,
-                            onTap: () => setState(() => _selectedIndex = 1),
+                            onTap: () => _openFilteredTasksScreen('assigned'),
                           ),
                         ),
                       ],
@@ -393,7 +442,7 @@ class _RiderDashboardState extends State<RiderDashboard> {
                             label: 'Completed',
                             background: AppPalette.green,
                             textColor: AppPalette.greenText,
-                            onTap: () => setState(() => _selectedIndex = 2),
+                            onTap: () => _openFilteredTasksScreen('completed'),
                           ),
                         ),
                         const SizedBox(width: 14),
@@ -404,7 +453,7 @@ class _RiderDashboardState extends State<RiderDashboard> {
                             label: 'Delivered',
                             background: AppPalette.blue,
                             textColor: AppPalette.blueText,
-                            onTap: () => setState(() => _selectedIndex = 2),
+                            onTap: () => _openFilteredTasksScreen('delivered'),
                           ),
                         ),
                       ],
@@ -573,6 +622,162 @@ class _RiderDashboardState extends State<RiderDashboard> {
   }
 }
 
+class RiderFilteredTasksScreen extends StatefulWidget {
+  const RiderFilteredTasksScreen({
+    super.key,
+    required this.initialFilter,
+    required this.tasks,
+  });
+
+  final String initialFilter;
+  final List tasks;
+
+  @override
+  State<RiderFilteredTasksScreen> createState() =>
+      _RiderFilteredTasksScreenState();
+}
+
+class _RiderFilteredTasksScreenState extends State<RiderFilteredTasksScreen> {
+  late String _selectedFilter;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedFilter = widget.initialFilter;
+  }
+
+  bool _isCompletedOrDelivered(Map item) {
+    final st = (item['status'] ?? '').toString().trim().toLowerCase();
+    final raw = (item['raw_status'] ?? '').toString().trim().toLowerCase();
+    return st == 'delivered' ||
+        st == 'completed' ||
+        raw == 'delivered' ||
+        raw == 'completed' ||
+        raw == 'sorted';
+  }
+
+  int _countFor(String key) {
+    if (key == 'all') return widget.tasks.length;
+    if (key == 'assigned') {
+      return widget.tasks
+          .where((t) => !_isCompletedOrDelivered(Map.from(t)))
+          .length;
+    }
+    return widget.tasks
+        .where((t) => _isCompletedOrDelivered(Map.from(t)))
+        .length;
+  }
+
+  List get _filteredList {
+    if (_selectedFilter == 'all') return widget.tasks;
+    if (_selectedFilter == 'assigned') {
+      return widget.tasks
+          .where((t) => !_isCompletedOrDelivered(Map.from(t)))
+          .toList();
+    }
+    return widget.tasks
+        .where((t) => _isCompletedOrDelivered(Map.from(t)))
+        .toList();
+  }
+
+  String get _pageTitle {
+    switch (_selectedFilter) {
+      case 'assigned':
+        return 'Assigned Tasks';
+      case 'completed':
+        return 'Completed Tasks';
+      case 'delivered':
+        return 'Delivered Tasks';
+      default:
+        return "Today's Tasks";
+    }
+  }
+
+  Widget _chip(String label, String key) {
+    final bool active = _selectedFilter == key;
+    return ChoiceChip(
+      label: Text('$label (${_countFor(key)})'),
+      selected: active,
+      selectedColor: AppPalette.teal,
+      backgroundColor: AppPalette.fieldBg,
+      labelStyle: TextStyle(
+        color: active ? AppPalette.white : AppPalette.black,
+        fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+        fontSize: 12.5,
+      ),
+      onSelected: (_) => setState(() => _selectedFilter = key),
+    );
+  }
+
+  Future<void> _openMapAction(Map item) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('selected_rider_task', jsonEncode(item));
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const PickupDetailsScreen()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final displayed = _filteredList;
+
+    return Scaffold(
+      backgroundColor: AppPalette.white,
+      appBar: AppBar(
+        title: Text(_pageTitle),
+        backgroundColor: AppPalette.teal,
+        foregroundColor: AppPalette.white,
+        elevation: 0,
+      ),
+      body: Column(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+            child: Row(
+              children: [
+                _chip("Today's Tasks", 'all'),
+                const SizedBox(width: 8),
+                _chip('Assigned', 'assigned'),
+                const SizedBox(width: 8),
+                _chip('Completed', 'completed'),
+                const SizedBox(width: 8),
+                _chip('Delivered', 'delivered'),
+              ],
+            ),
+          ),
+          Expanded(
+            child: displayed.isEmpty
+                ? Center(
+                    child: Text(
+                      'No ${_pageTitle.toLowerCase()} found.',
+                      style: const TextStyle(color: AppPalette.grey),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.all(20),
+                    itemCount: displayed.length,
+                    itemBuilder: (context, index) {
+                      final item = Map.from(displayed[index]);
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: _PickupTile(
+                          item: item,
+                          showFullDetails: true,
+                          onTap: () => _openMapAction(item),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _PopupInfoRow extends StatelessWidget {
   const _PopupInfoRow({required this.label, required this.value});
 
@@ -672,16 +877,40 @@ class _RiderStatCard extends StatelessWidget {
 }
 
 class _PickupTile extends StatelessWidget {
-  const _PickupTile({required this.item, required this.onTap});
+  const _PickupTile({
+    required this.item,
+    required this.onTap,
+    this.showFullDetails = false,
+  });
 
   final Map item;
   final VoidCallback onTap;
+  final bool showFullDetails;
 
   @override
   Widget build(BuildContext context) {
-    final bool isCollected =
-        (item['status'] ?? '').toString().toLowerCase() == 'collected' ||
-        (item['status'] ?? '').toString().toLowerCase() == 'picked_up';
+    final st = (item['status'] ?? '').toString().toLowerCase();
+    final bool isDelivered = st == 'delivered' || st == 'completed';
+    final bool isCollected = st == 'collected' || st == 'picked_up';
+    final bool isNgo = (item['task_type'] ?? 'donation') == 'ngo_order';
+
+    final String statusLabel = isDelivered
+        ? 'Delivered'
+        : isCollected
+        ? 'Picked Up'
+        : (item['pickup_time'] ?? 'Assigned').toString();
+
+    final Color badgeBg = isDelivered
+        ? AppPalette.green
+        : isCollected
+        ? AppPalette.blue
+        : AppPalette.mint;
+
+    final Color badgeText = isDelivered
+        ? AppPalette.greenText
+        : isCollected
+        ? AppPalette.blueText
+        : AppPalette.teal;
 
     return InkWell(
       onTap: onTap,
@@ -693,50 +922,124 @@ class _PickupTile extends StatelessWidget {
           border: Border.all(color: AppPalette.line),
           borderRadius: BorderRadius.circular(16),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    (item['donor_name'] ?? 'Donor').toString(),
-                    style: const TextStyle(
-                      fontSize: 15,
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        (item['donor_name'] ?? 'Donor').toString(),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppPalette.black,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${item['code'] ?? '#DON'} · ${item['city'] ?? item['warehouse_name'] ?? ''} · ${item['medicine_name']}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppPalette.grey,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    statusLabel,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: badgeText,
                       fontWeight: FontWeight.w600,
-                      color: AppPalette.black,
                     ),
                   ),
-                  const SizedBox(height: 4),
+                ),
+                const SizedBox(width: 4),
+                const Icon(
+                  Icons.chevron_right,
+                  size: 18,
+                  color: AppPalette.grey,
+                ),
+              ],
+            ),
+            if (showFullDetails) ...[
+              const SizedBox(height: 10),
+              const Divider(height: 1),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.inventory_2_outlined,
+                    size: 15,
+                    color: AppPalette.teal,
+                  ),
+                  const SizedBox(width: 6),
                   Text(
-                    '${item['code'] ?? '#DON'} · ${item['city'] ?? item['warehouse_name'] ?? ''} · ${item['medicine_name']}',
+                    'Qty: ${item['quantity'] ?? 0} ${item['unit'] ?? 'units'} · Phone: ${item['donor_phone'] ?? 'N/A'}',
                     style: const TextStyle(
-                      fontSize: 13,
-                      color: AppPalette.grey,
+                      fontSize: 12.5,
+                      color: AppPalette.black,
                     ),
                   ),
                 ],
               ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: isCollected ? AppPalette.blue : AppPalette.mint,
-                borderRadius: BorderRadius.circular(20),
+              const SizedBox(height: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.location_on_outlined,
+                    size: 15,
+                    color: AppPalette.teal,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '${isNgo ? 'NGO Address' : 'Pickup'}: ${item['address'] ?? 'N/A'}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppPalette.grey,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              child: Text(
-                isCollected
-                    ? 'Picked Up'
-                    : (item['pickup_time'] ?? 'Assigned').toString(),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: isCollected ? AppPalette.blueText : AppPalette.teal,
-                  fontWeight: FontWeight.w600,
-                ),
+              const SizedBox(height: 4),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.warehouse_outlined,
+                    size: 15,
+                    color: AppPalette.teal,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Warehouse: ${item['warehouse_address'] ?? item['warehouse_name'] ?? 'N/A'}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppPalette.grey,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(width: 4),
-            const Icon(Icons.chevron_right, size: 18, color: AppPalette.grey),
+            ],
           ],
         ),
       ),

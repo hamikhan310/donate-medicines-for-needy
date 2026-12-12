@@ -46,7 +46,7 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
       }
 
       final ridersRes = await http.get(
-        Uri.parse('/api/manager/active-riders/$email'),
+        Uri.parse('$baseUrl/api/manager/active-riders/$email'),
       );
       if (ridersRes.statusCode == 200) {
         final rData = jsonDecode(ridersRes.body);

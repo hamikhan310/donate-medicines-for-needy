@@ -1,6 +1,5 @@
 // lib/screens/ngo/ngo_profile_screen.dart
 
-import 'package:donate_medcinies/screens/auth/signup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
@@ -8,6 +7,7 @@ import '../../session.dart';
 import '../../theme_colors.dart';
 import '../auth/login_screen.dart';
 import '../../config.dart';
+import '../auth/update_profile_screen.dart';
 
 class NgoProfileScreen extends StatefulWidget {
   final bool showBackButton;
@@ -28,6 +28,9 @@ class _NgoProfileScreenState extends State<NgoProfileScreen> {
   String statLabel = 'Total Orders';
   String statValue = '0 orders';
   String role = 'NGO';
+  String ngoAddress = 'N/A';
+  String ngoMapAddress = '';
+  String ngoCoordinates = 'N/A';
 
   @override
   void initState() {
@@ -40,7 +43,7 @@ class _NgoProfileScreenState extends State<NgoProfileScreen> {
       await UserSession.loadSession();
       final currentEmail = UserSession.loggedInEmail ?? '';
       final url = Uri.parse(
-        '$baseUrl?email=${Uri.encodeComponent(currentEmail)}',
+        '$baseUrl/api/ngo-profile?email=${Uri.encodeComponent(currentEmail)}',
       );
       final response = await http.get(url);
 
@@ -49,14 +52,17 @@ class _NgoProfileScreenState extends State<NgoProfileScreen> {
         final data = jsonDecode(response.body);
         if (data['success'] == true) {
           setState(() {
-            fullName = data['full_name'] ?? 'NGO Organization';
-            email = data['email'] ?? currentEmail;
-            phone = data['phone'] ?? 'N/A';
-            city = data['city'] ?? 'N/A';
-            memberSince = data['member_since'] ?? 'N/A';
-            statLabel = data['stat_label'] ?? 'Total Orders';
-            statValue = data['stat_value'] ?? '0 orders';
+            fullName = (data['full_name'] ?? 'NGO Organization').toString();
+            email = (data['email'] ?? currentEmail).toString();
+            phone = (data['phone'] ?? 'N/A').toString();
+            city = (data['city'] ?? 'N/A').toString();
+            memberSince = (data['member_since'] ?? 'N/A').toString();
+            statLabel = (data['stat_label'] ?? 'Total Orders').toString();
+            statValue = (data['stat_value'] ?? '0 orders').toString();
             role = (data['role'] ?? 'NGO').toString().toUpperCase();
+            ngoAddress = (data['ngo_address'] ?? 'N/A').toString();
+            ngoMapAddress = (data['ngo_map_address'] ?? '').toString();
+            ngoCoordinates = (data['ngo_coordinates'] ?? 'N/A').toString();
             isLoading = false;
           });
           return;
@@ -65,6 +71,18 @@ class _NgoProfileScreenState extends State<NgoProfileScreen> {
       setState(() => isLoading = false);
     } catch (_) {
       if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  Future<void> openUpdateProfile() async {
+    final updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (context) => const UpdateProfileScreen()),
+    );
+
+    if (updated == true && mounted) {
+      setState(() => isLoading = true);
+      await fetchProfileData();
     }
   }
 
@@ -86,7 +104,8 @@ class _NgoProfileScreenState extends State<NgoProfileScreen> {
                     ),
                     child: Row(
                       children: [
-                        if (widget.showBackButton) ...[
+                        if (widget.showBackButton ||
+                            Navigator.canPop(context)) ...[
                           InkWell(
                             onTap: () => Navigator.pop(context),
                             child: Container(
@@ -223,7 +242,65 @@ class _NgoProfileScreenState extends State<NgoProfileScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 30),
+                            const SizedBox(height: 18),
+                            const Text(
+                              'NGO Location',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Card(
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                side: const BorderSide(color: AppPalette.line),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  children: [
+                                    _DetailRow(
+                                      label: 'Address',
+                                      value: ngoAddress,
+                                    ),
+                                    if (ngoMapAddress.isNotEmpty) ...[
+                                      const Divider(),
+                                      _DetailRow(
+                                        label: 'Map Address',
+                                        value: ngoMapAddress,
+                                      ),
+                                    ],
+                                    const Divider(),
+                                    _DetailRow(
+                                      label: 'Coordinates',
+                                      value: ngoCoordinates,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: openUpdateProfile,
+                                icon: const Icon(Icons.edit),
+                                label: const Text('Update Profile'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppPalette.teal,
+                                  foregroundColor: AppPalette.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
                             InkWell(
                               onTap: () async {
                                 await UserSession.clearSession();
@@ -288,18 +365,23 @@ class _DetailRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             label,
             style: const TextStyle(color: AppPalette.grey, fontSize: 14),
           ),
-          Text(
-            value,
-            style: const TextStyle(
-              color: AppPalette.black,
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                color: AppPalette.black,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
         ],

@@ -63,35 +63,46 @@ router.get("/donor-home", async (req, res) => {
 
             let category = "pending";
             if (
-                lower === "assigned" ||
-                lower === "riderassigned" ||
-                lower === "in transit" ||
-                lower === "picked up" ||
-                lower === "collected"
+                lower === "rejected" ||
+                lower === "cancelled" ||
+                lower === "declined"
             ) {
-                category = "pickups";
-                pickupsCount = pickupsCount + 1;
+                category = "rejected";
+                rejectedCount = rejectedCount + 1;
             } else if (
                 lower === "completed" ||
                 lower === "delivered" ||
-                lower === "approved" ||
                 lower === "sorted"
             ) {
                 category = "completed";
                 completedCount = completedCount + 1;
-            } else if (lower === "rejected") {
-                category = "rejected";
-                rejectedCount = rejectedCount + 1;
+            } else if (
+                lower === "in transit" ||
+                lower === "in_transit" ||
+                lower === "picked up" ||
+                lower === "picked_up" ||
+                lower === "pickedup" ||
+                lower === "picked" ||
+                lower === "collected" ||
+                lower === "en_route"
+            ) {
+                category = "pickups";
+                pickupsCount = pickupsCount + 1;
             } else {
+                category = "pending";
                 pendingCount = pendingCount + 1;
             }
 
             if (
                 lower === "collected" ||
                 lower === "picked up" ||
+                lower === "picked_up" ||
+                lower === "pickedup" ||
+                lower === "picked" ||
+                lower === "in transit" ||
+                lower === "in_transit" ||
                 lower === "delivered" ||
                 lower === "completed" ||
-                lower === "approved" ||
                 lower === "sorted"
             ) {
                 totalMedicinesDonated = totalMedicinesDonated + qty;

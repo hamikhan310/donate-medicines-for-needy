@@ -6,7 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../session.dart';
 import '../../theme_colors.dart';
-import '../auth/login_screen.dart';
 import 'staff_profile.dart';
 import '../../config.dart';
 
@@ -25,6 +24,7 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
   String _cityName = 'City';
   List<dynamic> _orders = [];
   List<dynamic> _sortedStock = [];
+  String _dispatchFilter = 'all'; // 'all', 'pending', 'dispatched'
 
   @override
   void initState() {
@@ -45,12 +45,63 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
     return sessionEmail.isNotEmpty ? sessionEmail : prefsEmail;
   }
 
+  bool _isAlreadyDispatchedOrDone(String status) {
+    final s = status.trim().toLowerCase();
+    return s == 'van_prepared' ||
+        s == 'en_route' ||
+        s == 'delivered' ||
+        s.contains('dispatch') ||
+        s.contains('transit') ||
+        s.contains('deliver') ||
+        s.contains('collect') ||
+        s.contains('complet');
+  }
+
+  int get _dispatchedCount {
+    return _orders.where((o) {
+      final st = (o['status'] ?? '').toString();
+      return _isAlreadyDispatchedOrDone(st);
+    }).length;
+  }
+
+  int get _toDispatchCount {
+    return (_orders.length - _dispatchedCount).clamp(0, _orders.length);
+  }
+
+  int get _sortedUnitsTotal {
+    int total = 0;
+    for (final s in _sortedStock) {
+      total += int.tryParse('${s['quantity'] ?? 0}') ?? 0;
+    }
+    return total;
+  }
+
+  List<dynamic> get _filteredOrders {
+    if (_dispatchFilter == 'pending') {
+      return _orders
+          .where(
+            (o) => !_isAlreadyDispatchedOrDone((o['status'] ?? '').toString()),
+          )
+          .toList();
+    }
+    if (_dispatchFilter == 'dispatched') {
+      return _orders
+          .where(
+            (o) => _isAlreadyDispatchedOrDone((o['status'] ?? '').toString()),
+          )
+          .toList();
+    }
+    return _orders;
+  }
+
   Future<void> _fetchDispatcherData() async {
     setState(() => _isLoading = true);
     try {
       final rawEmail = await _getSessionEmail();
       final email = Uri.encodeComponent(rawEmail);
-      final res = await http.get(Uri.parse('$baseUrl/api/staff/dispatcher/$email'));
+      final res = await http.get(
+        Uri.parse('$baseUrl/api/staff/dispatcher/$email'),
+      );
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         if (data['success'] == true) {
@@ -67,18 +118,6 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
-  }
-
-  bool _isAlreadyDispatchedOrDone(String status) {
-    final s = status.trim().toLowerCase();
-    return s == 'van_prepared' ||
-        s == 'en_route' ||
-        s == 'delivered' ||
-        s.contains('dispatch') ||
-        s.contains('transit') ||
-        s.contains('deliver') ||
-        s.contains('collect') ||
-        s.contains('complet');
   }
 
   Future<void> _checkAndDispatchOrder(
@@ -115,141 +154,278 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
     }
   }
 
-  Future<void> _logout() async {
-    await UserSession.clearSession();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.clear();
-    if (!mounted) return;
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-      (route) => false,
+  Widget _buildHeaderBanner() {
+    return Container(
+      width: double.infinity,
+      color: AppPalette.teal,
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+      child: SafeArea(
+        bottom: false,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Hello, Dispatcher · $_cityName',
+                    style: const TextStyle(fontSize: 14, color: Colors.white70),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _staffName,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
+                      color: AppPalette.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '$_dispatchedCount',
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                    color: AppPalette.white,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  'orders dispatched',
+                  style: TextStyle(fontSize: 12, color: Colors.white70),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildSummaryStrip() {
-    final int totalOrders = _orders.length;
-    final int dispatchedCount = _orders.where((o) {
-      final st = (o['status'] ?? '').toString();
-      return _isAlreadyDispatchedOrDone(st);
-    }).length;
-    final int toDispatchCount = (totalOrders - dispatchedCount).clamp(
-      0,
-      totalOrders,
-    );
-
-    return Row(
+  Widget _buildStatGrid() {
+    return Column(
       children: [
-        Expanded(
-          child: _SummaryCard(
-            label: 'Total',
-            value: '$totalOrders',
-            color: const Color(0xFF1F2226),
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: _StatCard(
+                icon: Icons.assignment_outlined,
+                count: _orders.length,
+                label: 'Total Orders',
+                background: AppPalette.mint,
+                textColor: AppPalette.teal,
+                onTap: () {
+                  setState(() {
+                    _navIndex = 0;
+                    _dispatchFilter = 'all';
+                  });
+                },
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _StatCard(
+                icon: Icons.hourglass_empty,
+                count: _toDispatchCount,
+                label: 'To Dispatch',
+                background: AppPalette.yellow,
+                textColor: AppPalette.orangeText,
+                onTap: () {
+                  setState(() {
+                    _navIndex = 0;
+                    _dispatchFilter = 'pending';
+                  });
+                },
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _SummaryCard(
-            label: 'To Dispatch',
-            value: '$toDispatchCount',
-            color: Colors.orange.shade800,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _SummaryCard(
-            label: 'Dispatched Total',
-            value: '$dispatchedCount',
-            color: AppPalette.teal,
-          ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: _StatCard(
+                icon: Icons.local_shipping_outlined,
+                count: _dispatchedCount,
+                label: 'Dispatched',
+                background: AppPalette.blue,
+                textColor: AppPalette.blueText,
+                onTap: () {
+                  setState(() {
+                    _navIndex = 0;
+                    _dispatchFilter = 'dispatched';
+                  });
+                },
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _StatCard(
+                icon: Icons.inventory_2_outlined,
+                count: _sortedUnitsTotal,
+                label: 'Sorted Units',
+                background: AppPalette.green,
+                textColor: AppPalette.greenText,
+                onTap: () => setState(() => _navIndex = 1),
+              ),
+            ),
+          ],
         ),
       ],
     );
   }
 
   Widget _buildDispatchTab() {
+    final displayed = _filteredOrders;
+    final pendingOrders = _orders
+        .where(
+          (o) => !_isAlreadyDispatchedOrDone((o['status'] ?? '').toString()),
+        )
+        .toList();
+    final nextOrder = pendingOrders.isNotEmpty ? pendingOrders.first : null;
+
     return ListView(
-      padding: const EdgeInsets.all(16),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
       children: [
-        _buildSummaryStrip(),
-        const SizedBox(height: 18),
-        const Text(
-          'NGO Orders To Dispatch',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: Color(0xFF1F2226),
+        _buildStatGrid(),
+        const SizedBox(height: 22),
+        InkWell(
+          onTap: nextOrder != null
+              ? () => _checkAndDispatchOrder(nextOrder['request_id'])
+              : _fetchDispatcherData,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            width: double.infinity,
+            height: 56,
+            decoration: BoxDecoration(
+              color: AppPalette.teal,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Center(
+              child: Text(
+                nextOrder != null
+                    ? 'Dispatch Next: ${nextOrder['order_code'] ?? nextOrder['ngo_name'] ?? 'Order'}'
+                    : 'Refresh Orders',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: AppPalette.white,
+                ),
+              ),
+            ),
           ),
         ),
+        const SizedBox(height: 24),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'NGO Orders To Dispatch',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: AppPalette.black,
+              ),
+            ),
+            if (_dispatchFilter != 'all')
+              TextButton(
+                onPressed: () => setState(() => _dispatchFilter = 'all'),
+                child: const Text('Show All'),
+              ),
+          ],
+        ),
         const SizedBox(height: 12),
-        if (_orders.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('No NGO orders available.'),
+        if (displayed.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: AppPalette.white,
+              border: Border.all(color: AppPalette.line),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Center(
+              child: Text(
+                'No NGO orders available.',
+                style: TextStyle(color: AppPalette.grey),
+              ),
             ),
           )
         else
-          ..._orders.map((o) {
+          ...displayed.map((o) {
             final status = (o['status'] ?? 'pending').toString();
             final isDispatched = _isAlreadyDispatchedOrDone(status);
             final riderName = (o['rider_name'] ?? '').toString().trim();
             final int availQty =
                 int.tryParse(o['available_qty']?.toString() ?? '0') ?? 0;
             final bool isShortStock = o['is_short_stock'] == true;
+            final badgeLabel = (!isDispatched && isShortStock)
+                ? 'SHORT / N/A'
+                : status;
 
             return Container(
               margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: (!isDispatched && isShortStock)
-                    ? Border.all(color: Colors.orange.shade300, width: 1.2)
-                    : null,
+                color: AppPalette.white,
+                border: Border.all(
+                  color: (!isDispatched && isShortStock)
+                      ? Colors.orange.shade300
+                      : AppPalette.line,
+                ),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: Text(
-                          o['medicine_name'] ?? 'Medicine Request',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              o['medicine_name'] ?? 'Medicine Request',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: AppPalette.black,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'NGO: ${o['ngo_name'] ?? 'NGO'} · Qty: ${o['quantity'] ?? 0}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppPalette.grey,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      Text(
-                        (!isDispatched && isShortStock)
-                            ? 'SHORT / UNAVAILABLE'
-                            : status.toUpperCase(),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: isDispatched
-                              ? AppPalette.teal
-                              : Colors.orange.shade800,
-                        ),
+                      const SizedBox(width: 8),
+                      _StatusChip(
+                        status: badgeLabel,
+                        isDispatched: isDispatched,
+                        isShortStock: isShortStock,
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'NGO: ${o['ngo_name'] ?? 'NGO'} • Qty: ${o['quantity'] ?? 0}',
-                    style: const TextStyle(color: Colors.grey),
-                  ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 8),
                   Text(
                     'Stock in Warehouse: $availQty available',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                       color: isShortStock
-                          ? Colors.orange.shade900
+                          ? AppPalette.orangeText
                           : AppPalette.teal,
                     ),
                   ),
@@ -257,7 +433,7 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
                     const SizedBox(height: 4),
                     Text(
                       'Assigned Rider: $riderName',
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                         color: AppPalette.teal,
@@ -265,7 +441,7 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
                     ),
                   ],
                   if (!isDispatched) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         Expanded(
@@ -275,8 +451,11 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
                               forceShort: true,
                             ),
                             style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.orange.shade900,
+                              foregroundColor: AppPalette.orangeText,
                               side: BorderSide(color: Colors.orange.shade800),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
                             child: const Text('Mark Short / N/A'),
                           ),
@@ -289,7 +468,10 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
                                 _checkAndDispatchOrder(o['request_id']),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppPalette.teal,
-                              foregroundColor: Colors.white,
+                              foregroundColor: AppPalette.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
                             child: const Text('Check & Dispatch'),
                           ),
@@ -307,24 +489,31 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
 
   Widget _buildSortedStockTab() {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
       children: [
-        _buildSummaryStrip(),
-        const SizedBox(height: 18),
         const Text(
           'Sorted Warehouse Stock',
           style: TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
-            color: Color(0xFF1F2226),
+            color: AppPalette.black,
           ),
         ),
         const SizedBox(height: 12),
         if (_sortedStock.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('No sorted medicines available.'),
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: AppPalette.white,
+              border: Border.all(color: AppPalette.line),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: const Center(
+              child: Text(
+                'No sorted medicines available.',
+                style: TextStyle(color: AppPalette.grey),
+              ),
             ),
           )
         else
@@ -332,14 +521,14 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
             final formula = (s['chemical_formula'] ?? '').toString();
             final exp = (s['expiry_date'] ?? '').toString();
             return Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(14),
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
+                color: AppPalette.white,
+                border: Border.all(color: AppPalette.line),
+                borderRadius: BorderRadius.circular(16),
               ),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
                     child: Column(
@@ -347,28 +536,32 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
                       children: [
                         Text(
                           s['medicine_name'] ?? 'Medicine',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: AppPalette.black,
+                          ),
                         ),
-                        if (formula.isNotEmpty || exp.isNotEmpty)
+                        if (formula.isNotEmpty || exp.isNotEmpty) ...[
+                          const SizedBox(height: 4),
                           Text(
                             [
                               if (formula.isNotEmpty) 'Formula: $formula',
                               if (exp.isNotEmpty) 'Exp: $exp',
-                            ].join(' • '),
+                            ].join(' · '),
                             style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey,
+                              fontSize: 13,
+                              color: AppPalette.grey,
                             ),
                           ),
+                        ],
                       ],
                     ),
                   ),
-                  Text(
-                    'Qty: ${s['quantity'] ?? 0}',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: AppPalette.teal,
-                    ),
+                  const SizedBox(width: 8),
+                  _StatusChip(
+                    status: 'Qty: ${s['quantity'] ?? 0}',
+                    isDispatched: true,
                   ),
                 ],
               ),
@@ -388,55 +581,17 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F9FA),
+      backgroundColor: AppPalette.white,
       body: Column(
         children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.only(
-              top: 48,
-              left: 22,
-              right: 22,
-              bottom: 24,
-            ),
-            color: AppPalette.teal,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Dispatcher - $_cityName',
-                      style: const TextStyle(
-                        color: Color(0xFFD1EAE4),
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _staffName,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 26,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                IconButton(
-                  onPressed: _logout,
-                  icon: const Icon(Icons.logout_rounded, color: Colors.white),
-                ),
-              ],
-            ),
-          ),
+          _buildHeaderBanner(),
           Expanded(
             child: _isLoading
-                ? Center(
+                ? const Center(
                     child: CircularProgressIndicator(color: AppPalette.teal),
                   )
                 : RefreshIndicator(
+                    color: AppPalette.teal,
                     onRefresh: _fetchDispatcherData,
                     child: _navIndex == 0
                         ? _buildDispatchTab()
@@ -450,69 +605,172 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
   }
 
   Widget _buildBottomNav() {
-    return BottomNavigationBar(
-      currentIndex: _navIndex,
-      selectedItemColor: AppPalette.teal,
-      unselectedItemColor: Colors.grey,
-      onTap: (idx) {
-        setState(() => _navIndex = idx);
-        if (idx != 2) {
-          _fetchDispatcherData();
-        }
-      },
-      items: const [
-        BottomNavigationBarItem(
-          icon: Icon(Icons.local_shipping_outlined),
-          label: 'Dispatch',
-        ),
-        BottomNavigationBarItem(
-          icon: Icon(Icons.inventory_2_outlined),
-          label: 'Sorted',
-        ),
-        BottomNavigationBarItem(
-          icon: Icon(Icons.person_outline),
-          label: 'Profile',
-        ),
-      ],
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppPalette.white,
+        border: Border(top: BorderSide(color: AppPalette.line)),
+      ),
+      padding: const EdgeInsets.only(top: 8, bottom: 10),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _NavButton(
+            icon: Icons.local_shipping_outlined,
+            label: 'Dispatch',
+            active: _navIndex == 0,
+            onTap: () {
+              setState(() => _navIndex = 0);
+              _fetchDispatcherData();
+            },
+          ),
+          _NavButton(
+            icon: Icons.inventory_2_outlined,
+            label: 'Sorted',
+            active: _navIndex == 1,
+            onTap: () {
+              setState(() => _navIndex = 1);
+              _fetchDispatcherData();
+            },
+          ),
+          _NavButton(
+            icon: Icons.person_outline,
+            label: 'Profile',
+            active: _navIndex == 2,
+            onTap: () => setState(() => _navIndex = 2),
+          ),
+        ],
+      ),
     );
   }
 }
 
-class _SummaryCard extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
-
-  const _SummaryCard({
+class _StatCard extends StatelessWidget {
+  const _StatCard({
+    required this.icon,
+    required this.count,
     required this.label,
-    required this.value,
-    required this.color,
+    required this.background,
+    required this.textColor,
+    required this.onTap,
   });
+
+  final IconData icon;
+  final int count;
+  final String label;
+  final Color background;
+  final Color textColor;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: color,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        height: 148,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 26, color: textColor),
+            const Spacer(),
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.bold,
+                color: textColor,
+              ),
             ),
-          ),
+            const SizedBox(height: 2),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(fontSize: 13, color: textColor),
+                  ),
+                ),
+                Icon(Icons.chevron_right, size: 18, color: textColor),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({
+    required this.status,
+    this.isDispatched = false,
+    this.isShortStock = false,
+  });
+
+  final String status;
+  final bool isDispatched;
+  final bool isShortStock;
+
+  @override
+  Widget build(BuildContext context) {
+    Color bgColor = AppPalette.yellow;
+    Color txtColor = AppPalette.orangeText;
+
+    if (isDispatched) {
+      bgColor = AppPalette.green;
+      txtColor = AppPalette.greenText;
+    } else if (isShortStock) {
+      bgColor = AppPalette.pink;
+      txtColor = AppPalette.redText;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        status,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: txtColor,
+        ),
+      ),
+    );
+  }
+}
+
+class _NavButton extends StatelessWidget {
+  const _NavButton({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color color = active ? AppPalette.teal : AppPalette.grey;
+    return InkWell(
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 24, color: color),
           const SizedBox(height: 4),
-          Text(
-            label,
-            style: const TextStyle(fontSize: 12, color: Colors.grey),
-            textAlign: TextAlign.center,
-          ),
+          Text(label, style: TextStyle(fontSize: 11, color: color)),
         ],
       ),
     );

@@ -7,6 +7,7 @@ import '../../session.dart';
 import '../../theme_colors.dart';
 import '../auth/login_screen.dart';
 import '../../config.dart';
+import '../auth/update_profile_screen.dart';
 
 class ManagerProfileScreen extends StatefulWidget {
   const ManagerProfileScreen({super.key});
@@ -71,6 +72,18 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
       setState(() => isLoading = false);
     } catch (_) {
       if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  Future<void> openUpdateProfile() async {
+    final updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (context) => const UpdateProfileScreen()),
+    );
+
+    if (updated == true && mounted) {
+      setState(() => isLoading = true);
+      await fetchProfileData();
     }
   }
 
@@ -268,7 +281,26 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 26),
+                            const SizedBox(height: 22),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: openUpdateProfile,
+                                icon: const Icon(Icons.edit),
+                                label: const Text('Update Profile'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppPalette.teal,
+                                  foregroundColor: AppPalette.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
                             InkWell(
                               onTap: () async {
                                 await UserSession.clearSession();

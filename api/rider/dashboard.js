@@ -95,6 +95,7 @@ router.get("/rider/dashboard", async (req, res) => {
         const activePickups = [];
         const completedPickups = [];
         const donationDropoffs = [];
+        const allTasks = [];
         const donRows = donRes.recordset || [];
 
         for (let i = 0; i < donRows.length; i++) {
@@ -102,6 +103,11 @@ router.get("/rider/dashboard", async (req, res) => {
             const dId = Number(d.donation_id);
             const rawSt = String(d.status || "Assigned").trim();
             const st = rawSt.toLowerCase();
+
+            if (st === "rejected" || st === "cancelled" || st === "declined") {
+                continue;
+            }
+
             const qtyNum = Number(d.quantity || 0);
             const medTitle = d.medicine_name || "Medicine Pickup";
             const itemCity = d.wh_city_name || riderCity;
@@ -119,11 +125,9 @@ router.get("/rider/dashboard", async (req, res) => {
                 normalizedStatus = "collected";
             }
 
-            const baseObj = {
-                donation_id: dId,
-                record_id: dId,
-                id: dId,
+            const donationTask = {
                 task_type: "donation",
+                donation_id: dId,
                 code: "#D" + dId,
                 city: itemCity,
                 city_name: itemCity,
@@ -152,21 +156,19 @@ router.get("/rider/dashboard", async (req, res) => {
                 items: itemsByDonation[dId] || []
             };
 
-            if (st === "rejected") {
-                continue;
-            }
+            allTasks.push(donationTask);
 
             if (isDonDelivered) {
-                completedPickups.push(baseObj);
+                completedPickups.push(donationTask);
                 donationDropoffs.push({
-                    ...baseObj,
+                    ...donationTask,
                     status: "delivered"
                 });
             } else {
-                activePickups.push(baseObj);
+                activePickups.push(donationTask);
                 if (isDonCollected) {
                     donationDropoffs.push({
-                        ...baseObj,
+                        ...donationTask,
                         status: "collected"
                     });
                 }
@@ -182,6 +184,11 @@ router.get("/rider/dashboard", async (req, res) => {
             const oId = Number(o.order_id);
             const rawSt = String(o.status || "van_prepared").trim();
             const st = rawSt.toLowerCase();
+
+            if (st === "rejected" || st === "cancelled" || st === "declined") {
+                continue;
+            }
+
             const qtyNum = Number(o.total_quantity || o.package_count || 0);
             const medTitle = o.medicines_summary || "NGO Delivery";
             const itemCity = o.wh_city_name || riderCity;
@@ -189,10 +196,6 @@ router.get("/rider/dashboard", async (req, res) => {
             const destAddr = o.delivery_address || o.ngo_address || "NGO Address";
             const slotText = o.handover_slot || "Today";
             const createdStr = o.created_at ? String(o.created_at).slice(0, 10) : "";
-
-            if (st === "rejected") {
-                continue;
-            }
 
             const isOrdDelivered = st === "delivered" || st === "completed";
             const isOrdCollected = st === "collected" || st === "picked_up" || st === "pickedup";
@@ -204,12 +207,9 @@ router.get("/rider/dashboard", async (req, res) => {
                 normalizedStatus = "collected";
             }
 
-            const orderObj = {
-                order_id: oId,
-                record_id: oId,
-                id: oId,
-                donation_id: oId,
+            const ngoOrderTask = {
                 task_type: "ngo_order",
+                order_id: oId,
                 code: o.order_code || "#NGO-" + oId,
                 city: itemCity,
                 city_name: itemCity,
@@ -238,25 +238,27 @@ router.get("/rider/dashboard", async (req, res) => {
                 items: itemsByOrder[oId] || []
             };
 
+            allTasks.push(ngoOrderTask);
+
             if (isOrdDelivered) {
-                completedDeliveries.push(orderObj);
+                completedDeliveries.push(ngoOrderTask);
                 activeDeliveries.push({
-                    ...orderObj,
+                    ...ngoOrderTask,
                     status: "delivered"
                 });
             } else if (isOrdCollected) {
                 activeDeliveries.push({
-                    ...orderObj,
+                    ...ngoOrderTask,
                     status: "collected"
                 });
             } else {
-                activePickups.push(orderObj);
+                activePickups.push(ngoOrderTask);
             }
         }
 
         const allDropoffs = [...activeDeliveries, ...donationDropoffs];
         const totalCompleted = completedPickups.length + completedDeliveries.length;
-        const totalAssigned = activePickups.length + activeDeliveries.length;
+        const totalAssigned = activePickups.length + activeDeliveries.filter(d => d.status !== "delivered").length;
 
         return res.status(200).json({
             success: true,
@@ -272,7 +274,7 @@ router.get("/rider/dashboard", async (req, res) => {
                 is_available: rider.is_available ? true : false
             },
             stats: {
-                todays_tasks: totalAssigned,
+                todays_tasks: allTasks.length,
                 assigned: totalAssigned,
                 completed: totalCompleted,
                 delivered: completedDeliveries.length + completedPickups.length,
@@ -282,6 +284,7 @@ router.get("/rider/dashboard", async (req, res) => {
                 completed_deliveries: completedDeliveries.length,
                 total_completed: totalCompleted
             },
+            all_tasks: allTasks,
             pickups: activePickups,
             deliveries: allDropoffs
         });

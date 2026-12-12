@@ -1,5 +1,3 @@
-// lib/screens/auth/login_screen.dart
-
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
@@ -24,24 +22,12 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-
   final String baseUrl = ApiConfig.baseUrl;
-  String role = 'donor';
   bool obscurePassword = true;
   bool isLoading = false;
 
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
-
-  final roles = [
-    'donor',
-    'ngo',
-    'rider',
-    'manager',
-    'supervisor',
-    'sorter',
-    'dispatcher',
-  ];
 
   @override
   void dispose() {
@@ -79,7 +65,6 @@ class _LoginScreenState extends State<LoginScreen> {
     final email = emailController.text.trim();
     final password = passwordController.text;
 
-    // Input Validations (Handled strictly in Dart)
     if (email.isEmpty || password.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please enter email and password!')),
@@ -102,7 +87,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final response = await http.post(
         url,
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'email': email, 'password': password, 'role': role}),
+        body: jsonEncode({'email': email, 'password': password}),
       );
 
       if (!mounted) return;
@@ -119,11 +104,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
       final data = jsonDecode(response.body);
 
-      // 1. Role mismatch or Pending / Rejected Check (403)
       if (response.statusCode == 403) {
         final approvalStatus = (data['approval_status'] ?? '').toString();
+        final accountRole = (data['role'] ?? '').toString().toLowerCase();
+
         if (approvalStatus == 'pending') {
-          final isStaff = role == 'sorter' || role == 'dispatcher';
+          final isStaff =
+              accountRole == 'sorter' || accountRole == 'dispatcher';
           _showStatusDialog(
             'Request Still Pending',
             isStaff
@@ -154,11 +141,10 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      // 2. Successful Login -> Save UserSession & Navigate
       if (response.statusCode == 200 && data['success'] == true) {
         final user = data['user'];
         final String userEmail = (user['email'] ?? email).toString();
-        final String userRole = (user['role'] ?? role).toString().toLowerCase();
+        final String userRole = (user['role'] ?? '').toString().toLowerCase();
 
         await UserSession.saveSession(userEmail, userRole);
         if (!mounted) return;
@@ -223,35 +209,6 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Widget buildDropdown({
-    required List<String> items,
-    required String value,
-    required ValueChanged<String?> onChanged,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: AppPalette.fieldBg,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value,
-          isExpanded: true,
-          icon: const Icon(
-            Icons.keyboard_arrow_down,
-            color: AppPalette.textGrey,
-          ),
-          style: const TextStyle(fontSize: 15, color: Color(0xFF1F2226)),
-          items: items
-              .map((e) => DropdownMenuItem(value: e, child: Text(e)))
-              .toList(),
-          onChanged: onChanged,
-        ),
-      ),
-    );
-  }
-
   Widget buildTextField({
     required String hint,
     required TextEditingController controller,
@@ -290,7 +247,23 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: 40),
+              const SizedBox(height: 32),
+              Center(
+                child: Container(
+                  width: 96,
+                  height: 96,
+                  decoration: BoxDecoration(
+                    color: AppPalette.teal.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(28),
+                  ),
+                  child: const Icon(
+                    Icons.medical_services_rounded,
+                    size: 54,
+                    color: AppPalette.teal,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
               const Text(
                 'Welcome Back',
                 style: TextStyle(
@@ -306,20 +279,6 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 28),
 
-              // Role Dropdown
-              const Text(
-                'Role',
-                style: TextStyle(fontSize: 13, color: AppPalette.textGrey),
-              ),
-              const SizedBox(height: 8),
-              buildDropdown(
-                items: roles,
-                value: role,
-                onChanged: (v) => setState(() => role = v!),
-              ),
-              const SizedBox(height: 16),
-
-              // Email
               const Text(
                 'Email',
                 style: TextStyle(fontSize: 13, color: AppPalette.textGrey),
@@ -331,7 +290,6 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Password
               const Text(
                 'Password',
                 style: TextStyle(fontSize: 13, color: AppPalette.textGrey),
@@ -352,7 +310,6 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 10),
 
-              // Forgot Password Link
               Align(
                 alignment: Alignment.centerRight,
                 child: InkWell(
@@ -376,7 +333,6 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 22),
 
-              // Login Button
               InkWell(
                 onTap: isLoading ? null : login,
                 borderRadius: BorderRadius.circular(12),
@@ -409,7 +365,6 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 22),
 
-              // Sign Up Link
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

@@ -1,3 +1,5 @@
+// lib/screens/rider/rider_profile_screen.dart
+
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -6,6 +8,7 @@ import '../../session.dart';
 import '../../theme_colors.dart';
 import '../auth/login_screen.dart';
 import '../../config.dart';
+import '../auth/update_profile_screen.dart';
 
 class RiderProfileScreen extends StatefulWidget {
   const RiderProfileScreen({super.key});
@@ -22,9 +25,13 @@ class _RiderProfileScreenState extends State<RiderProfileScreen> {
   String phone = '';
   String city = '';
   String memberSince = '';
-  String statLabel = 'Assigned Pickups';
-  String statValue = '0 deliveries';
-  String role = 'Rider';
+  String statLabel = 'Completed Trips';
+  String statValue = '0 trips';
+  String role = 'Delivery Rider';
+  String vehicleType = 'Motorbike';
+  String vehicleNo = 'N/A';
+  String availabilitySlot = 'Morning';
+  String availabilityStatus = 'Available';
 
   @override
   void initState() {
@@ -64,9 +71,16 @@ class _RiderProfileScreenState extends State<RiderProfileScreen> {
             phone = (data['phone'] ?? 'N/A').toString();
             city = (data['city'] ?? 'N/A').toString();
             memberSince = (data['member_since'] ?? 'N/A').toString();
-            statLabel = (data['stat_label'] ?? 'Assigned Pickups').toString();
-            statValue = (data['stat_value'] ?? '0 deliveries').toString();
-            role = (data['role'] ?? 'Rider').toString();
+            statLabel = (data['stat_label'] ?? 'Completed Trips').toString();
+            statValue = (data['stat_value'] ?? '0 trips').toString();
+            role = (data['role'] ?? 'Delivery Rider').toString();
+            vehicleType = (data['vehicle_type'] ?? 'Motorbike').toString();
+            vehicleNo = (data['vehicle_no'] ?? 'N/A').toString();
+            availabilitySlot = (data['availability_slot'] ?? 'Morning')
+                .toString();
+            availabilityStatus = data['is_available'] == true
+                ? 'Available'
+                : 'Unavailable';
             isLoading = false;
           });
           return;
@@ -75,6 +89,18 @@ class _RiderProfileScreenState extends State<RiderProfileScreen> {
       setState(() => isLoading = false);
     } catch (_) {
       if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  Future<void> openUpdateProfile() async {
+    final updated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (context) => const UpdateProfileScreen()),
+    );
+
+    if (updated == true && mounted) {
+      setState(() => isLoading = true);
+      await fetchProfileData();
     }
   }
 
@@ -89,18 +115,40 @@ class _RiderProfileScreenState extends State<RiderProfileScreen> {
           : SafeArea(
               child: Column(
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'Profile',
-                        style: TextStyle(
-                          color: AppPalette.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        if (Navigator.canPop(context)) ...[
+                          InkWell(
+                            onTap: () => Navigator.pop(context),
+                            child: Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: AppPalette.white.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(
+                                Icons.arrow_back_ios_new,
+                                color: AppPalette.white,
+                                size: 18,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                        ],
+                        const Text(
+                          'Profile',
+                          style: TextStyle(
+                            color: AppPalette.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -211,7 +259,68 @@ class _RiderProfileScreenState extends State<RiderProfileScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 30),
+                            const SizedBox(height: 18),
+                            const Text(
+                              'Vehicle & Shift Details',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Card(
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                side: const BorderSide(color: AppPalette.line),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  children: [
+                                    _DetailRow(
+                                      label: 'Vehicle Type',
+                                      value: vehicleType,
+                                    ),
+                                    const Divider(),
+                                    _DetailRow(
+                                      label: 'Vehicle No',
+                                      value: vehicleNo,
+                                    ),
+                                    const Divider(),
+                                    _DetailRow(
+                                      label: 'Shift Slot',
+                                      value: availabilitySlot,
+                                    ),
+                                    const Divider(),
+                                    _DetailRow(
+                                      label: 'Status',
+                                      value: availabilityStatus,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: openUpdateProfile,
+                                icon: const Icon(Icons.edit),
+                                label: const Text('Update Profile'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppPalette.teal,
+                                  foregroundColor: AppPalette.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
                             InkWell(
                               onTap: () async {
                                 await UserSession.clearSession();
@@ -281,18 +390,23 @@ class _DetailRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             label,
             style: const TextStyle(color: AppPalette.grey, fontSize: 14),
           ),
-          Text(
-            value,
-            style: const TextStyle(
-              color: AppPalette.black,
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                color: AppPalette.black,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
         ],

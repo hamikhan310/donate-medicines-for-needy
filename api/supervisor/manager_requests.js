@@ -2,31 +2,66 @@ const express = require("express");
 const router = express.Router();
 const { queryDb } = require("../../db");
 
+async function getManagerRoleIds() {
+    const roleRes = await queryDb(
+        "SELECT role_id FROM dbo.roles WHERE LOWER(LTRIM(RTRIM(role_name))) IN ('manager', 'warehouse manager')"
+    );
+    const ids = [];
+    const rows = roleRes.recordset || [];
+    for (let i = 0; i < rows.length; i++) {
+        ids.push(Number(rows[i].role_id));
+    }
+    return ids;
+}
+
 async function handleGetManagerRequests(req, res) {
     try {
-        const mgrRoleRes = await queryDb(
-            "SELECT TOP 1 role_id FROM dbo.roles WHERE LOWER(role_name) = 'manager'"
-        );
-        const mgrRoleId = mgrRoleRes.recordset[0] ? Number(mgrRoleRes.recordset[0].role_id) : 0;
-
-        if (!mgrRoleId) {
+        const mgrRoleIds = await getManagerRoleIds();
+        if (mgrRoleIds.length === 0) {
             return res.status(200).json({
                 success: true,
                 requests: []
             });
         }
 
-        const reqRes = await queryDb(
-            "SELECT u.user_id, u.full_name, u.email, u.phone, u.city_id, u.address, u.latitude, u.longitude, u.approval_status, u.created_at, c.name AS city_name, c.province_name FROM dbo.users u LEFT JOIN dbo.cities c ON u.city_id = c.city_id WHERE u.role_id = @roleId AND LOWER(u.approval_status) = 'pending' ORDER BY u.user_id DESC",
-            { roleId: mgrRoleId }
+        const usersRes = await queryDb(
+            "SELECT u.user_id, u.full_name, u.email, u.phone, u.role_id, u.city_id, u.address, u.latitude, u.longitude, u.approval_status, u.is_active, c.name AS city_name, c.province_name FROM dbo.users u LEFT JOIN dbo.cities c ON u.city_id = c.city_id ORDER BY u.user_id DESC"
         );
 
+        const allUsers = usersRes.recordset || [];
         const requests = [];
-        const rows = reqRes.recordset || [];
-        for (let i = 0; i < rows.length; i++) {
-            const r = rows[i];
+
+        for (let i = 0; i < allUsers.length; i++) {
+            const r = allUsers[i];
+            if (!mgrRoleIds.includes(Number(r.role_id))) {
+                continue;
+            }
+
+            const appSt = String(r.approval_status || "").trim().toLowerCase();
+            if (appSt !== "pending") {
+                continue;
+            }
+
+            let existingMgrName = null;
+            if (r.city_id) {
+                for (let j = 0; j < allUsers.length; j++) {
+                    const other = allUsers[j];
+                    if (
+                        Number(other.user_id) !== Number(r.user_id) &&
+                        mgrRoleIds.includes(Number(other.role_id)) &&
+                        Number(other.city_id || 0) === Number(r.city_id) &&
+                        String(other.approval_status || "").trim().toLowerCase() === "approved" &&
+                        (other.is_active === 1 || other.is_active === true)
+                    ) {
+                        existingMgrName = other.full_name;
+                        break;
+                    }
+                }
+            }
+
             requests.push({
                 user_id: r.user_id,
+                code: "#MGR-" + r.user_id,
                 full_name: r.full_name,
                 email: r.email,
                 phone: r.phone,
@@ -36,7 +71,9 @@ async function handleGetManagerRequests(req, res) {
                 address: r.address || "",
                 latitude: r.latitude,
                 longitude: r.longitude,
-                approval_status: r.approval_status
+                approval_status: r.approval_status,
+                has_existing_manager: existingMgrName !== null,
+                existing_manager_name: existingMgrName
             });
         }
 
@@ -104,12 +141,24 @@ async function handleManagerRequestAction(req, res) {
             });
         }
 
+        const cityId = Number(mgr.city_id || 0);
+        const mgrRoleIds = await getManagerRoleIds();
+
+        // Deactivate any previous active manager in the same city
+        if (cityId > 0 && mgrRoleIds.length > 0) {
+            for (let i = 0; i < mgrRoleIds.length; i++) {
+                await queryDb(
+                    "UPDATE dbo.users SET approval_status = 'rejected', is_active = 0 WHERE city_id = @cityId AND role_id = @roleId AND user_id <> @uid AND LOWER(approval_status) = 'approved'",
+                    { cityId: cityId, roleId: mgrRoleIds[i], uid: userId }
+                );
+            }
+        }
+
         await queryDb(
             "UPDATE dbo.users SET approval_status = 'approved', is_active = 1 WHERE user_id = @uid",
             { uid: userId }
         );
 
-        const cityId = Number(mgr.city_id || 0);
         if (cityId > 0) {
             const finalAddr = warehouseAddress || mgr.address || null;
             const finalLat = latitude !== null && !Number.isNaN(latitude) ? latitude : mgr.latitude;

@@ -9,7 +9,6 @@ import '../../session.dart';
 import '../../theme_colors.dart';
 import '../../config.dart';
 
-
 class MedicineModel {
   final int medicineId;
   final String name;
@@ -67,7 +66,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
   bool isLoadingMedicines = true;
   bool isSubmitting = false;
 
-  // Saved signup location vs new map address
   bool useSavedAddress = true;
   String savedAddress = '';
   double? savedLat;
@@ -186,8 +184,36 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
             selectedLocation = LatLng(lat, lng);
           }
         });
+
+        if (useSavedAddress && lat != null && lng != null) {
+          mapController.move(selectedLocation, 14.0);
+        }
       }
     } catch (_) {}
+  }
+
+  Future<String> _reverseGeocodeEnglish(
+    double latitude,
+    double longitude,
+  ) async {
+    try {
+      final uri = Uri.parse(
+        'https://nominatim.openstreetmap.org/reverse?format=json&lat=$latitude&lon=$longitude&accept-language=en',
+      );
+      final res = await http.get(
+        uri,
+        headers: {
+          'User-Agent': 'DonateMedicinesApp/1.0',
+          'Accept-Language': 'en',
+        },
+      );
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        final display = (data['display_name'] ?? '').toString().trim();
+        if (display.isNotEmpty) return display;
+      }
+    } catch (_) {}
+    return '';
   }
 
   void _toggleAddressMode(bool useSaved) {
@@ -280,15 +306,24 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
       return;
     }
 
-    final String finalAddress = useSavedAddress
-        ? (savedAddress.isNotEmpty
-              ? savedAddress
-              : 'Saved Location (${selectedLocation.latitude.toStringAsFixed(5)}, ${selectedLocation.longitude.toStringAsFixed(5)})')
-        : (customAddressController.text.trim().isNotEmpty
-              ? customAddressController.text.trim()
-              : 'Pinned Location (${selectedLocation.latitude.toStringAsFixed(5)}, ${selectedLocation.longitude.toStringAsFixed(5)})');
-
     setState(() => isSubmitting = true);
+
+    String finalAddress;
+    if (useSavedAddress) {
+      finalAddress = savedAddress.isNotEmpty
+          ? savedAddress
+          : 'Saved Location (${selectedLocation.latitude.toStringAsFixed(5)}, ${selectedLocation.longitude.toStringAsFixed(5)})';
+    } else if (customAddressController.text.trim().isNotEmpty) {
+      finalAddress = customAddressController.text.trim();
+    } else {
+      final geocoded = await _reverseGeocodeEnglish(
+        selectedLocation.latitude,
+        selectedLocation.longitude,
+      );
+      finalAddress = geocoded.isNotEmpty
+          ? geocoded
+          : 'Pinned Location (${selectedLocation.latitude.toStringAsFixed(5)}, ${selectedLocation.longitude.toStringAsFixed(5)})';
+    }
 
     try {
       if (UserSession.loggedInEmail == null) {
@@ -445,7 +480,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 1. Category Filter Chips
             _sectionLabel('Category Filter'),
             Wrap(
               spacing: 8,
@@ -466,7 +500,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
             ),
             const SizedBox(height: 14),
 
-            // 2. Combined Search & Select Medicine
             _sectionLabel('Search & Select Medicine *'),
             _inputBox(
               controller: medicineSearchController,
@@ -538,7 +571,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
               ),
             const SizedBox(height: 14),
 
-            // 3. Generic Name (Formula) & Automatic Category from DB
             Row(
               children: [
                 Expanded(
@@ -570,7 +602,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
             ),
             const SizedBox(height: 14),
 
-            // 4. Quantity & Expiry Date
             Row(
               children: [
                 Expanded(
@@ -622,7 +653,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
             ),
             const SizedBox(height: 12),
 
-            // 5. Add to Donation List Button
             OutlinedButton.icon(
               onPressed: addMedicineToCart,
               icon: const Icon(Icons.add_circle_outline),
@@ -630,7 +660,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
             ),
             const SizedBox(height: 12),
 
-            // 6. Donation List (with Remove button for each medicine)
             if (cartItems.isNotEmpty) ...[
               _sectionLabel('Added Medicines (${cartItems.length})'),
               ...cartItems.asMap().entries.map((entry) {
@@ -655,7 +684,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
               const SizedBox(height: 12),
             ],
 
-            // 7. Pickup Address Option (Saved Signup Address vs Pick on Map)
             _sectionLabel('Pickup Address Option'),
             RadioListTile<bool>(
               contentPadding: EdgeInsets.zero,
@@ -687,7 +715,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
               const SizedBox(height: 10),
             ],
 
-            // 8. Interactive Map + Live Latitude / Longitude Display
             SizedBox(
               height: 210,
               child: ClipRRect(
@@ -699,9 +726,20 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
                       options: MapOptions(
                         initialCenter: selectedLocation,
                         initialZoom: 14.0,
-                        onTap: (_, point) {
+                        minZoom: 3.0,
+                        maxZoom: 18.0,
+                        onTap: (_, point) async {
                           if (!useSavedAddress) {
                             setState(() => selectedLocation = point);
+                            final addr = await _reverseGeocodeEnglish(
+                              point.latitude,
+                              point.longitude,
+                            );
+                            if (mounted && addr.isNotEmpty) {
+                              setState(() {
+                                customAddressController.text = addr;
+                              });
+                            }
                           }
                         },
                       ),
@@ -709,7 +747,10 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
                         TileLayer(
                           urlTemplate:
                               'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                          userAgentPackageName: 'com.example.donate_medicines',
+                          userAgentPackageName: 'com.donatemedicines.app',
+                          errorTileCallback: (tile, error, stackTrace) {
+                            debugPrint('Map tile error: $error');
+                          },
                         ),
                         MarkerLayer(
                           markers: [
@@ -771,7 +812,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
             ),
             const SizedBox(height: 14),
 
-            // 9. Notes
             _sectionLabel('Notes (Optional)'),
             _inputBox(
               controller: notesController,
@@ -780,7 +820,6 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
             ),
             const SizedBox(height: 20),
 
-            // 10. Submit Donation Button
             ElevatedButton(
               onPressed: isSubmitting ? null : submitDonation,
               style: ElevatedButton.styleFrom(

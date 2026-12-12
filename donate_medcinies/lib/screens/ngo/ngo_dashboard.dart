@@ -20,6 +20,7 @@ class NgoDashboard extends StatefulWidget {
 class _NgoDashboardState extends State<NgoDashboard> {
   final String baseUrl = ApiConfig.baseUrl;
   int _selectedIndex = 0;
+  String _orderFilter = 'all'; // 'all' | 'pending' | 'in_transit' | 'delivered'
   bool isLoading = true;
 
   String ngoName = 'ABC Welfare Trust';
@@ -79,15 +80,75 @@ class _NgoDashboardState extends State<NgoDashboard> {
     }
   }
 
+  String _classifyStatus(dynamic rawStatus) {
+    final st = (rawStatus ?? '').toString().trim().toLowerCase();
+    if (st == 'delivered' || st == 'completed') {
+      return 'delivered';
+    }
+    if (st == 'rejected' || st == 'cancelled' || st == 'declined') {
+      return 'rejected';
+    }
+    if (st == 'in transit' ||
+        st == 'in_transit' ||
+        st == 'collected' ||
+        st == 'picked' ||
+        st == 'picked_up' ||
+        st == 'pickedup' ||
+        st == 'en_route') {
+      return 'in_transit';
+    }
+    return 'pending';
+  }
+
+  List get _filteredOrders {
+    if (_orderFilter == 'all') return orders;
+    return orders
+        .where((o) => _classifyStatus(o['status']) == _orderFilter)
+        .toList();
+  }
+
+  String get _ordersPageTitle {
+    switch (_orderFilter) {
+      case 'pending':
+        return 'Pending Orders';
+      case 'in_transit':
+        return 'In Transit Orders';
+      case 'delivered':
+        return 'Delivered Orders';
+      default:
+        return 'My Orders';
+    }
+  }
+
+  void _openFilteredOrders(String filter) {
+    setState(() {
+      _orderFilter = filter;
+      _selectedIndex = 2;
+    });
+  }
+
   void _openBulkRequisition() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) =>
-            BulkRequisitionScreen(ngoName: ngoName, ngoEmail: ngoEmail),
-      ),
+      MaterialPageRoute(builder: (_) => const BulkRequisitionScreen()),
     );
     _loadNgoData();
+  }
+
+  Widget _filterChip(String label, String filterKey, int count) {
+    final bool active = _orderFilter == filterKey;
+    return ChoiceChip(
+      label: Text('$label ($count)'),
+      selected: active,
+      selectedColor: AppPalette.teal,
+      backgroundColor: AppPalette.fieldBg,
+      labelStyle: TextStyle(
+        color: active ? AppPalette.white : AppPalette.black,
+        fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+        fontSize: 12.5,
+      ),
+      onSelected: (_) => setState(() => _orderFilter = filterKey),
+    );
   }
 
   @override
@@ -167,7 +228,7 @@ class _NgoDashboardState extends State<NgoDashboard> {
                             label: 'My Orders',
                             background: AppPalette.blue,
                             textColor: AppPalette.blueText,
-                            onTap: () => setState(() => _selectedIndex = 2),
+                            onTap: () => _openFilteredOrders('all'),
                           ),
                         ),
                         const SizedBox(width: 14),
@@ -178,7 +239,7 @@ class _NgoDashboardState extends State<NgoDashboard> {
                             label: 'Pending',
                             background: AppPalette.yellow,
                             textColor: AppPalette.orangeText,
-                            onTap: () => setState(() => _selectedIndex = 2),
+                            onTap: () => _openFilteredOrders('pending'),
                           ),
                         ),
                       ],
@@ -195,7 +256,7 @@ class _NgoDashboardState extends State<NgoDashboard> {
                             label: 'Delivered',
                             background: AppPalette.green,
                             textColor: AppPalette.greenText,
-                            onTap: () => setState(() => _selectedIndex = 2),
+                            onTap: () => _openFilteredOrders('delivered'),
                           ),
                         ),
                         const SizedBox(width: 14),
@@ -206,7 +267,7 @@ class _NgoDashboardState extends State<NgoDashboard> {
                             label: 'In Transit',
                             background: const Color(0xFFF3F0FF),
                             textColor: const Color(0xFF5A45D6),
-                            onTap: () => setState(() => _selectedIndex = 2),
+                            onTap: () => _openFilteredOrders('in_transit'),
                           ),
                         ),
                       ],
@@ -286,28 +347,21 @@ class _NgoDashboardState extends State<NgoDashboard> {
       );
     } else if (_selectedIndex == 1) {
       // TAB 1: BULK REQUISITION
-      currentBody = BulkRequisitionScreen(
-        ngoName: ngoName,
-        ngoEmail: ngoEmail,
-        isTab: true,
-        onSubmitted: () {
-          setState(() => _selectedIndex = 0);
-          _loadNgoData();
-        },
-      );
+      currentBody = const BulkRequisitionScreen();
     } else if (_selectedIndex == 2) {
-      // TAB 2: ALL ORDERS
+      // TAB 2: FILTERED ORDERS
+      final displayedOrders = _filteredOrders;
       currentBody = Column(
         children: [
           Container(
             width: double.infinity,
             color: AppPalette.teal,
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-            child: const SafeArea(
+            child: SafeArea(
               bottom: false,
               child: Text(
-                'My Orders',
-                style: TextStyle(
+                _ordersPageTitle,
+                style: const TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.bold,
                   color: AppPalette.white,
@@ -315,40 +369,60 @@ class _NgoDashboardState extends State<NgoDashboard> {
               ),
             ),
           ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+            child: Row(
+              children: [
+                _filterChip('All', 'all', myOrdersCount),
+                const SizedBox(width: 8),
+                _filterChip('Pending', 'pending', pendingCount),
+                const SizedBox(width: 8),
+                _filterChip('In Transit', 'in_transit', inTransitCount),
+                const SizedBox(width: 8),
+                _filterChip('Delivered', 'delivered', deliveredCount),
+              ],
+            ),
+          ),
           Expanded(
-            child: orders.isEmpty
-                ? const Center(
+            child: displayedOrders.isEmpty
+                ? Center(
                     child: Text(
-                      'No orders found.',
-                      style: TextStyle(color: AppPalette.grey),
+                      'No ${_ordersPageTitle.toLowerCase()} found.',
+                      style: const TextStyle(color: AppPalette.grey),
                     ),
                   )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(20),
-                    itemCount: orders.length,
-                    itemBuilder: (context, index) {
-                      final ord = Map.from(orders[index]);
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _NgoOrderTile(
-                          order: ord,
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => OrderTrackingScreen(order: ord),
-                              ),
-                            );
-                          },
-                        ),
-                      );
-                    },
+                : RefreshIndicator(
+                    color: AppPalette.teal,
+                    onRefresh: _loadNgoData,
+                    child: ListView.builder(
+                      padding: const EdgeInsets.all(20),
+                      itemCount: displayedOrders.length,
+                      itemBuilder: (context, index) {
+                        final ord = Map.from(displayedOrders[index]);
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _NgoOrderTile(
+                            order: ord,
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      OrderTrackingScreen(order: ord),
+                                ),
+                              );
+                            },
+                          ),
+                        );
+                      },
+                    ),
                   ),
           ),
         ],
       );
     } else {
-      // TAB 3: PROFILE (Loads directly from SharedPreferences + DB)
+      // TAB 3: PROFILE
       currentBody = const NgoProfileScreen();
     }
 
@@ -386,7 +460,7 @@ class _NgoDashboardState extends State<NgoDashboard> {
                         icon: Icons.assignment_outlined,
                         label: 'Orders',
                         active: _selectedIndex == 2,
-                        onTap: () => setState(() => _selectedIndex = 2),
+                        onTap: () => _openFilteredOrders('all'),
                       ),
                       _NgoNavButton(
                         icon: Icons.person_outline,
@@ -476,8 +550,38 @@ class _NgoOrderTile extends StatelessWidget {
     final code = (order['order_code'] ?? '#NGO204').toString();
     final meds = (order['medicines_summary'] ?? 'Panadol, Vitamin D, ORS')
         .toString();
-    final status = (order['status'] ?? 'Packed').toString();
-    final isDelivered = status.toLowerCase() == 'delivered';
+    final status = (order['status'] ?? 'Pending').toString();
+    final stLower = status.trim().toLowerCase();
+
+    final isDelivered = stLower == 'delivered' || stLower == 'completed';
+    final isRejected =
+        stLower == 'rejected' ||
+        stLower == 'cancelled' ||
+        stLower == 'declined';
+    final isInTransit =
+        stLower == 'in transit' ||
+        stLower == 'in_transit' ||
+        stLower == 'collected' ||
+        stLower == 'picked' ||
+        stLower == 'picked_up' ||
+        stLower == 'pickedup' ||
+        stLower == 'en_route';
+
+    final Color badgeBg = isDelivered
+        ? AppPalette.green
+        : isRejected
+        ? Colors.red.shade50
+        : isInTransit
+        ? const Color(0xFFF3F0FF)
+        : AppPalette.yellow;
+
+    final Color badgeText = isDelivered
+        ? AppPalette.greenText
+        : isRejected
+        ? Colors.red
+        : isInTransit
+        ? const Color(0xFF5A45D6)
+        : AppPalette.orangeText;
 
     return InkWell(
       onTap: onTap,
@@ -519,7 +623,7 @@ class _NgoOrderTile extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: isDelivered ? AppPalette.green : const Color(0xFFF3F0FF),
+                color: badgeBg,
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
@@ -527,9 +631,7 @@ class _NgoOrderTile extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: isDelivered
-                      ? AppPalette.greenText
-                      : const Color(0xFF5A45D6),
+                  color: badgeText,
                 ),
               ),
             ),
