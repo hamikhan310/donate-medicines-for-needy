@@ -3,6 +3,34 @@ const router = express.Router();
 const { queryDb } = require("../../db");
 
 const MIN_DONATION_QTY = 10;
+const MIN_EXPIRY_DAYS = 7;
+
+function getRemainingDays(expiryDate) {
+    if (!expiryDate) return -1;
+
+    const raw = String(expiryDate).trim();
+    const match = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    let expUtcMs = NaN;
+
+    if (match) {
+        expUtcMs = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    } else {
+        const parsed = new Date(raw);
+        if (!Number.isNaN(parsed.getTime())) {
+            expUtcMs = Date.UTC(
+                parsed.getFullYear(),
+                parsed.getMonth(),
+                parsed.getDate()
+            );
+        }
+    }
+
+    if (Number.isNaN(expUtcMs)) return -1;
+
+    const now = new Date();
+    const todayUtcMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.floor((expUtcMs - todayUtcMs) / 86400000);
+}
 
 router.get("/donor/medicines", async (req, res) => {
     try {
@@ -164,6 +192,14 @@ router.post("/donor/donate-medicine", async (req, res) => {
                 return res.status(400).json({
                     success: false,
                     message: `Each medicine requires valid selection, quantity >= ${MIN_DONATION_QTY}, and expiry date.`
+                });
+            }
+
+            const daysLeft = getRemainingDays(item.expiry_date);
+            if (daysLeft < MIN_EXPIRY_DAYS) {
+                return res.status(400).json({
+                    success: false,
+                    message: "medicines less than 7 days cannot be donated sorry"
                 });
             }
 

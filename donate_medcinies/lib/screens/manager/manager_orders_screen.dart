@@ -19,9 +19,11 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
   final String baseUrl = ApiConfig.baseUrl;
   bool _isLoading = true;
   bool _isSubmitting = false;
+  String? _errorMessage;
   List<dynamic> _pendingOrders = [];
   List<dynamic> _activeRiders = [];
   final Map<int, int> _selectedRiderByOrder = {};
+  final Map<int, int> _selectedWarehouseByOrder = {};
 
   @override
   void initState() {
@@ -63,16 +65,30 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
   }
 
   Future<void> _fetchData() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
     try {
       final rawEmail = await _getEmail();
-      final email = Uri.encodeComponent(rawEmail);
+      if (rawEmail.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _errorMessage = 'Manager email not found in session.';
+            _isLoading = false;
+          });
+        }
+        return;
+      }
 
+      final email = Uri.encodeComponent(rawEmail);
       await _fetchRiders(email);
 
       final res = await http.get(
         Uri.parse('$baseUrl/api/manager/orders/$email?only_pending=true'),
       );
+
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         if (data['success'] == true) {
@@ -113,10 +129,24 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
               }
             });
           }
+        } else if (mounted) {
+          setState(() {
+            _errorMessage = (data['message'] ?? 'Unable to load NGO orders.')
+                .toString();
+          });
         }
+      } else if (mounted) {
+        setState(() {
+          _errorMessage = 'Server error (${res.statusCode}) loading orders.';
+        });
       }
     } catch (e) {
       debugPrint('Orders error: $e');
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Connection error: $e';
+        });
+      }
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -128,6 +158,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
     int requestId,
     String status, {
     int? riderId,
+    int? toWarehouseId,
   }) async {
     if (_isSubmitting) return;
 
@@ -150,6 +181,9 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
       };
       if (riderId != null && riderId > 0) {
         payload['rider_id'] = riderId;
+      }
+      if (toWarehouseId != null && toWarehouseId > 0) {
+        payload['to_warehouse_id'] = toWarehouseId;
       }
 
       final res = await http.post(
@@ -209,14 +243,37 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
     final bool isShortStock = !readyForRider && !canAccept;
     final String? nextWhName = order['next_warehouse_name']?.toString();
 
-    final int currentSelectedRider =
-        _selectedRiderByOrder[reqId] ??
-        (_activeRiders.isNotEmpty
-            ? (int.tryParse(
-                    _activeRiders.first['user_id']?.toString() ?? '0',
-                  ) ??
-                  0)
-            : 0);
+    final List<dynamic> availableWarehouses =
+        order['available_warehouses'] is List
+        ? List<dynamic>.from(order['available_warehouses'])
+        : [];
+
+    int? selectedWhId = _selectedWarehouseByOrder[reqId];
+    final validWhIds = availableWarehouses
+        .map((w) => int.tryParse(w['warehouse_id']?.toString() ?? '0') ?? 0)
+        .where((id) => id > 0)
+        .toSet();
+    if (selectedWhId == null || !validWhIds.contains(selectedWhId)) {
+      selectedWhId = validWhIds.isNotEmpty ? validWhIds.first : null;
+    }
+
+    String selectedWhCityName = (nextWhName ?? 'Warehouse').toString();
+    for (final w in availableWarehouses) {
+      final wId = int.tryParse(w['warehouse_id']?.toString() ?? '0') ?? 0;
+      if (wId == selectedWhId) {
+        selectedWhCityName = (w['city_name'] ?? selectedWhCityName).toString();
+        break;
+      }
+    }
+
+    int? selectedRiderId = _selectedRiderByOrder[reqId];
+    final validRiderIds = _activeRiders
+        .map((r) => int.tryParse(r['user_id']?.toString() ?? '0') ?? 0)
+        .where((id) => id > 0)
+        .toSet();
+    if (selectedRiderId == null || !validRiderIds.contains(selectedRiderId)) {
+      selectedRiderId = validRiderIds.isNotEmpty ? validRiderIds.first : null;
+    }
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -374,15 +431,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
               )
             else ...[
               DropdownButtonFormField<int>(
-                initialValue:
-                    _activeRiders.any(
-                      (r) =>
-                          (int.tryParse(r['user_id']?.toString() ?? '0') ??
-                              0) ==
-                          currentSelectedRider,
-                    )
-                    ? currentSelectedRider
-                    : null,
+                initialValue: selectedRiderId,
                 decoration: InputDecoration(
                   labelText: 'Select Active Rider',
                   filled: true,
@@ -418,7 +467,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                     : () => _updateOrderStatus(
                         reqId,
                         'assign',
-                        riderId: currentSelectedRider,
+                        riderId: selectedRiderId,
                       ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppPalette.teal,
@@ -429,7 +478,57 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
               ),
             ),
           ] else ...[
-            if (isShortStock && nextWhName != null) ...[
+            if (isShortStock && availableWarehouses.isNotEmpty) ...[
+              DropdownButtonFormField<int>(
+                initialValue: selectedWhId,
+                decoration: InputDecoration(
+                  labelText: 'Select Target Warehouse',
+                  filled: true,
+                  fillColor: AppPalette.fieldBg,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+                items: availableWarehouses.map<DropdownMenuItem<int>>((w) {
+                  final int wId =
+                      int.tryParse(w['warehouse_id']?.toString() ?? '0') ?? 0;
+                  final String cName = (w['city_name'] ?? 'Warehouse')
+                      .toString();
+                  final int stock =
+                      int.tryParse(w['avail']?.toString() ?? '0') ?? 0;
+                  return DropdownMenuItem<int>(
+                    value: wId,
+                    child: Text('$cName (Stock: $stock units)'),
+                  );
+                }).toList(),
+                onChanged: (val) {
+                  if (val != null) {
+                    setState(() => _selectedWarehouseByOrder[reqId] = val);
+                  }
+                },
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _isSubmitting
+                      ? null
+                      : () => _updateOrderStatus(
+                          reqId,
+                          'pass_order',
+                          toWarehouseId: selectedWhId,
+                        ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.orange.shade800,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                  child: Text('Transfer to $selectedWhCityName'),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ] else if (isShortStock && nextWhName != null) ...[
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
@@ -505,12 +604,20 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
               onRefresh: _fetchData,
               child: !hasOrders
                   ? ListView(
-                      children: const [
-                        SizedBox(height: 120),
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      children: [
+                        const SizedBox(height: 120),
                         Center(
                           child: Text(
-                            'No pending NGO medicine requests.',
-                            style: TextStyle(color: Colors.grey, fontSize: 15),
+                            _errorMessage ??
+                                'No pending NGO medicine requests for your warehouse.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: _errorMessage != null
+                                  ? Colors.red
+                                  : Colors.grey,
+                              fontSize: 15,
+                            ),
                           ),
                         ),
                       ],

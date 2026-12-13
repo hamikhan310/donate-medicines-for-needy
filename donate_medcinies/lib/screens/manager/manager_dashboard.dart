@@ -26,6 +26,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
   String _city = 'City';
 
   int _warehouseStock = 0;
+  int _incomingDonorRequests = 0;
   int _pendingOrders = 0;
   int _activeStaff = 0;
   int _pendingRequests = 0;
@@ -37,13 +38,23 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
     _fetchDashboardData();
   }
 
+  int _parseInt(dynamic value, {int fallback = 0}) {
+    if (value == null) return fallback;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString().trim()) ?? fallback;
+  }
+
   Future<void> _fetchDashboardData() async {
     setState(() => _isLoading = true);
     try {
-      if (UserSession.loggedInEmail == null) {
+      if (UserSession.loggedInEmail == null ||
+          UserSession.loggedInEmail!.trim().isEmpty) {
         await UserSession.loadSession();
       }
-      final email = Uri.encodeComponent(UserSession.loggedInEmail ?? '');
+      final email = Uri.encodeComponent(
+        (UserSession.loggedInEmail ?? '').trim(),
+      );
       final res = await http.get(
         Uri.parse('$baseUrl/api/manager/dashboard/$email'),
       );
@@ -51,21 +62,48 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         if (data['success'] == true) {
-          final stats = data['stats'] ?? {};
-          final int sorted = stats['sorted_stock'] ?? 0;
-          final int unsorted = stats['unsorted_stock'] ?? 0;
+          final Map<String, dynamic> stats =
+              data['stats'] is Map<String, dynamic>
+              ? Map<String, dynamic>.from(data['stats'])
+              : {};
 
+          final int sorted = _parseInt(stats['sorted_stock']);
+          final int unsorted = _parseInt(stats['unsorted_stock']);
+          final int stockVal =
+              stats.containsKey('warehouse_stock') &&
+                  stats['warehouse_stock'] != null
+              ? _parseInt(stats['warehouse_stock'])
+              : (sorted + unsorted);
+
+          final int donorReqCount = _parseInt(
+            stats['incoming_donor_requests'] ??
+                stats['pending_donations'] ??
+                stats['donor_requests_count'] ??
+                data['incoming_donor_requests'] ??
+                data['pending_donations_count'] ??
+                0,
+          );
+
+          if (!mounted) return;
           setState(() {
-            _city = (data['manager']?['city'] ?? data['city_name'] ?? _city)
-                .toString();
-            _warehouseStock = stats['warehouse_stock'] ?? (sorted + unsorted);
-            _pendingOrders = stats['pending_orders'] ?? 0;
-            _activeStaff = stats['active_staff'] ?? stats['active_riders'] ?? 0;
-            _pendingRequests =
-                stats['pending_requests'] ??
-                stats['pending_staff_requests'] ??
-                0;
-            _recentOrders = data['recent_orders'] ?? [];
+            _city =
+                (data['manager']?['city'] ??
+                        data['city_name'] ??
+                        stats['city_name'] ??
+                        _city)
+                    .toString();
+            _warehouseStock = stockVal;
+            _incomingDonorRequests = donorReqCount;
+            _pendingOrders = _parseInt(stats['pending_orders']);
+            _activeStaff = _parseInt(
+              stats['active_staff'] ?? stats['active_riders'],
+            );
+            _pendingRequests = _parseInt(
+              stats['pending_requests'] ?? stats['pending_staff_requests'],
+            );
+            _recentOrders = data['recent_orders'] is List
+                ? data['recent_orders']
+                : [];
           });
         }
       }
@@ -315,7 +353,7 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Text(
-                                      'Incoming Donor Requests ',
+                                      'Incoming Donor Requests',
                                       style: TextStyle(
                                         fontSize: 14.5,
                                         fontWeight: FontWeight.bold,
@@ -323,6 +361,31 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                                       ),
                                     ),
                                   ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _incomingDonorRequests > 0
+                                          ? AppPalette.teal
+                                          : AppPalette.teal.withValues(
+                                              alpha: 0.15,
+                                            ),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      _formatNumber(_incomingDonorRequests),
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: _incomingDonorRequests > 0
+                                            ? Colors.white
+                                            : AppPalette.teal,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
                                   Icon(
                                     Icons.chevron_right_rounded,
                                     color: AppPalette.teal,

@@ -191,14 +191,18 @@ async function findNearestNextWarehouse(orderId, currentWhId, currentCity, origi
         return null;
     }
 
-    const sufficient = candidates.filter((c) => c.has_enough_stock);
-    if (sufficient.length > 0) {
-        sufficient.sort((a, b) => a.dist - b.dist);
-        return sufficient[0];
-    }
+    candidates.sort((a, b) => {
+        if (a.has_enough_stock !== b.has_enough_stock) {
+            return a.has_enough_stock ? -1 : 1;
+        }
+        return a.dist - b.dist;
+    });
 
-    candidates.sort((a, b) => a.dist - b.dist);
-    return candidates[0];
+    const clonedCandidates = candidates.map((c) => ({ ...c }));
+    return {
+        ...candidates[0],
+        all_candidates: clonedCandidates
+    };
 }
 
 async function isRiderBusy(riderId, ignoreOrderId) {
@@ -286,9 +290,10 @@ async function getManagerContext(email) {
     };
 }
 
-router.get("/manager/orders/:email", async (req, res) => {
+async function handleGetManagerOrders(req, res) {
     try {
-        const ctx = await getManagerContext(req.params.email);
+        const rawEmail = req.query.email || req.params.email || "";
+        const ctx = await getManagerContext(rawEmail);
         if (!ctx) {
             return res.status(404).json({
                 success: false,
@@ -404,6 +409,7 @@ router.get("/manager/orders/:email", async (req, res) => {
                 next_warehouse_name: nextCandidate ? nextCandidate.city_name : null,
                 next_warehouse_stock: nextCandidate ? nextCandidate.avail : 0,
                 next_warehouse_has_stock: nextCandidate ? nextCandidate.has_enough_stock : false,
+                available_warehouses: nextCandidate ? nextCandidate.all_candidates : [],
                 no_more_warehouses: isShortStock && !nextCandidate,
                 reason: o.reason || "",
                 delivery_address: o.delivery_address || "",
@@ -421,12 +427,16 @@ router.get("/manager/orders/:email", async (req, res) => {
             message: err.message
         });
     }
-});
+}
+
+router.get("/manager/orders", handleGetManagerOrders);
+router.get("/manager/orders/:email", handleGetManagerOrders);
 
 router.post("/manager/order-action", async (req, res) => {
     const requestId = Number(req.body.request_id || req.body.order_id);
     const norm = String(req.body.status || req.body.action || "").trim().toLowerCase();
     const riderId = Number(req.body.rider_id || 0);
+    const chosenToWhId = Number(req.body.to_warehouse_id || 0);
 
     try {
         const ordRes = await queryDb(
@@ -488,7 +498,7 @@ router.post("/manager/order-action", async (req, res) => {
             }
 
             const reqQty = Number(ord.total_quantity || ord.package_count || 1);
-            const nextWh = await findNearestNextWarehouse(
+            const bestCandidate = await findNearestNextWarehouse(
                 requestId,
                 ord.warehouse_id,
                 currentCityName,
@@ -497,6 +507,16 @@ router.post("/manager/order-action", async (req, res) => {
                 ord.medicines_summary,
                 reqQty
             );
+
+            let nextWh = null;
+            if (chosenToWhId > 0 && bestCandidate && Array.isArray(bestCandidate.all_candidates)) {
+                nextWh =
+                    bestCandidate.all_candidates.find(
+                        (c) => Number(c.warehouse_id) === chosenToWhId
+                    ) || bestCandidate;
+            } else {
+                nextWh = bestCandidate;
+            }
 
             if (!nextWh) {
                 const updatedReason = `${ord.reason || ""} [Not Available - No Remaining Warehouses]`.trim();

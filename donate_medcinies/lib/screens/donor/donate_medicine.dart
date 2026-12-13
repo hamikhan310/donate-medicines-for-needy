@@ -59,6 +59,10 @@ class DonateMedicineScreen extends StatefulWidget {
 
 class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
   static const int minDonationQty = 10;
+  static const int minExpiryDays = 7;
+  static const String shortExpiryMsg =
+      'medicines less than 7 days cannot be donated sorry';
+
   final String baseUrl = ApiConfig.baseUrl;
 
   List<MedicineModel> allMedicines = [];
@@ -90,6 +94,30 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
     notesController.dispose();
     _mapController.dispose();
     super.dispose();
+  }
+
+  int _daysUntil(DateTime date) {
+    final now = DateTime.now();
+    final todayUtc = DateTime.utc(now.year, now.month, now.day);
+    final targetUtc = DateTime.utc(date.year, date.month, date.day);
+    return targetUtc.difference(todayUtc).inDays;
+  }
+
+  bool _hasAtLeastSevenDaysLeft(DateTime date) {
+    return _daysUntil(date) >= minExpiryDays;
+  }
+
+  bool _isExpiryStringValid(String expiryStr) {
+    final parts = expiryStr.trim().split('-');
+    if (parts.length != 3) return false;
+    final y = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    final d = int.tryParse(parts[2]);
+    if (y == null || m == null || d == null) return false;
+    final today = DateTime.now();
+    final todayUtc = DateTime.utc(today.year, today.month, today.day);
+    final targetUtc = DateTime.utc(y, m, d);
+    return targetUtc.difference(todayUtc).inDays >= minExpiryDays;
   }
 
   Future<void> _initScreen() async {
@@ -280,19 +308,29 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
   Future<void> _pickExpiryDateInModal(
     BuildContext modalContext,
     DateTime? currentDate,
-    ValueChanged<DateTime?> onPicked,
+    void Function(DateTime? picked, String? error) onResult,
   ) async {
     final now = DateTime.now();
-    final minDate = now.add(const Duration(days: 8));
+    final today = DateTime(now.year, now.month, now.day);
+    final minValidDate = today.add(const Duration(days: minExpiryDays));
+    final initial =
+        (currentDate != null && _hasAtLeastSevenDaysLeft(currentDate))
+        ? currentDate
+        : minValidDate;
+
     final picked = await showDatePicker(
       context: modalContext,
-      initialDate: currentDate ?? minDate,
-      firstDate: minDate,
+      initialDate: initial,
+      firstDate: today,
       lastDate: DateTime(now.year + 10),
     );
-    if (picked != null) {
-      onPicked(picked);
+    if (picked == null) return;
+
+    if (!_hasAtLeastSevenDaysLeft(picked)) {
+      onResult(null, shortExpiryMsg);
+      return;
     }
+    onResult(picked, null);
   }
 
   String _formatDate(DateTime d) {
@@ -306,6 +344,7 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
     final qtyCtrl = TextEditingController(text: '$minDonationQty');
     MedicineModel? selectedMed;
     DateTime? chosenExpiry;
+    String? modalError;
 
     showModalBottomSheet(
       context: context,
@@ -403,7 +442,10 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
                                       )
                                     : null,
                                 onTap: () {
-                                  setModalState(() => selectedMed = med);
+                                  setModalState(() {
+                                    selectedMed = med;
+                                    modalError = null;
+                                  });
                                 },
                               );
                             },
@@ -419,6 +461,11 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
                           inputFormatters: [
                             FilteringTextInputFormatter.digitsOnly,
                           ],
+                          onChanged: (_) {
+                            if (modalError != null) {
+                              setModalState(() => modalError = null);
+                            }
+                          },
                           decoration: const InputDecoration(
                             labelText: 'Quantity (min 10)',
                             border: OutlineInputBorder(),
@@ -431,13 +478,24 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
                           onTap: () => _pickExpiryDateInModal(
                             ctx,
                             chosenExpiry,
-                            (picked) =>
-                                setModalState(() => chosenExpiry = picked),
+                            (picked, err) {
+                              setModalState(() {
+                                chosenExpiry = picked;
+                                modalError = err;
+                              });
+                            },
                           ),
                           child: InputDecorator(
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'Expiry Date',
-                              border: OutlineInputBorder(),
+                              border: const OutlineInputBorder(),
+                              enabledBorder: OutlineInputBorder(
+                                borderSide: BorderSide(
+                                  color: modalError == shortExpiryMsg
+                                      ? Colors.red
+                                      : AppPalette.grey,
+                                ),
+                              ),
                             ),
                             child: Text(
                               chosenExpiry != null
@@ -455,6 +513,40 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
                       ),
                     ],
                   ),
+                  if (modalError != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.red.shade300),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.error_outline,
+                            color: Colors.red,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              modalError!,
+                              style: const TextStyle(
+                                color: Colors.red,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
@@ -467,32 +559,33 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
                     ),
                     onPressed: () {
                       if (selectedMed == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Please select a medicine from the list.',
-                            ),
-                          ),
-                        );
+                        setModalState(() {
+                          modalError =
+                              'Please select a medicine from the list.';
+                        });
                         return;
                       }
                       final qty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
                       if (qty < minDonationQty) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Minimum quantity is $minDonationQty units for each donation.',
-                            ),
-                          ),
-                        );
+                        setModalState(() {
+                          modalError =
+                              'Minimum quantity is $minDonationQty units for each donation.';
+                        });
                         return;
                       }
                       if (chosenExpiry == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Please select an expiry date.'),
-                          ),
-                        );
+                        setModalState(() {
+                          modalError =
+                              modalError ??
+                              'Please select a valid expiry date (at least 7 days left).';
+                        });
+                        return;
+                      }
+                      if (!_hasAtLeastSevenDaysLeft(chosenExpiry!)) {
+                        setModalState(() {
+                          chosenExpiry = null;
+                          modalError = shortExpiryMsg;
+                        });
                         return;
                       }
 
@@ -535,6 +628,11 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
         'Minimum quantity is $minDonationQty units for each donation.',
         isError: true,
       );
+      return;
+    }
+
+    if (cartItems.any((item) => !_isExpiryStringValid(item.expiryDate))) {
+      _showMsg(shortExpiryMsg, isError: true);
       return;
     }
 
@@ -1005,7 +1103,7 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Text(
-                  'Minimum 10 units per medicine item. Unused, unexpired medicines are routed to your local warehouse and verified NGOs.',
+                  'Minimum 10 units per medicine item and at least 7 days before expiry. Unused, unexpired medicines are routed to your local warehouse and verified NGOs.',
                   style: TextStyle(
                     fontSize: 12.5,
                     height: 1.45,
