@@ -165,7 +165,7 @@ async function handleSignup(req, res) {
         }
 
         await queryDb(
-            "INSERT INTO dbo.users (full_name, email, phone, password_hash, recovery_phrase, role_id, city_id, address, latitude, longitude, approval_status, is_active, ngo_registration_no, vehicle_type, vehicle_no, availability_slot, is_available) VALUES (@fullName, @email, @phone, @password, @recoveryPhrase, @roleId, @cityId, @address, @latitude, @longitude, @approvalStatus, @isActive, @ngoRegNo, @vehicleType, @vehicleNo, @availabilitySlot, 1)",
+            "INSERT INTO dbo.users (full_name, email, phone, password, recovery_phrase, role_id, city_id, address, latitude, longitude, approval_status, is_active, ngo_registration_no, vehicle_type, vehicle_no, availability_slot, is_available) VALUES (@fullName, @email, @phone, @password, @recoveryPhrase, @roleId, @cityId, @address, @latitude, @longitude, @approvalStatus, @isActive, @ngoRegNo, @vehicleType, @vehicleNo, @availabilitySlot, 1)",
             {
                 fullName: fullName,
                 email: email,

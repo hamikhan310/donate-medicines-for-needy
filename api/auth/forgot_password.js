@@ -61,7 +61,7 @@ async function handleForgotPassword(req, res) {
         }
 
         await queryDb(
-            "UPDATE dbo.users SET password_hash = @newPassword WHERE user_id = @userId",
+            "UPDATE dbo.users SET password = @newPassword WHERE user_id = @userId",
             {
                 newPassword: newPassword,
                 userId: Number(user.user_id)

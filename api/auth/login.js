@@ -8,7 +8,7 @@ async function handleLogin(req, res) {
 
     try {
         const userResult = await queryDb(
-            "SELECT user_id, full_name, email, phone, password_hash, role_id, city_id, approval_status, is_active FROM dbo.users WHERE LOWER(email) = @email",
+            "SELECT user_id, full_name, email, phone, password, role_id, city_id, approval_status, is_active FROM dbo.users WHERE LOWER(email) = @email",
             { email: email }
         );
 
@@ -21,7 +21,7 @@ async function handleLogin(req, res) {
 
         const user = userResult.recordset[0];
 
-        if (String(user.password_hash) !== password) {
+        if (String(user.password) !== password) {
             return res.status(401).json({
                 success: false,
                 message: "Invalid email or password."

@@ -125,7 +125,7 @@ router.post("/profile/update", async (req, res) => {
         const userRes = await queryDb(
             `SELECT TOP 1
                 u.user_id,
-                u.password_hash,
+                u.password,
                 u.full_name,
                 u.phone,
                 u.city_id,
@@ -150,7 +150,7 @@ router.post("/profile/update", async (req, res) => {
         }
 
         const existingUser = userRes.recordset[0];
-        if (String(existingUser.password_hash || "") !== password) {
+        if (String(existingUser.password || "") !== password) {
             return res.status(401).json({
                 success: false,
                 message: "Incorrect password. Profile was not updated."
