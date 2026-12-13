@@ -128,8 +128,6 @@ function analyzeStock(invRows, whIds, medicineName) {
     };
 }
 
-// Excludes current warehouse and every warehouse that already handled or received a transfer
-// for this order so an order can never be passed back.
 async function getExcludedWarehouseIds(orderId, currentWhId) {
     const excluded = new Set();
     if (currentWhId && Number(currentWhId) > 0) {
@@ -149,9 +147,6 @@ async function getExcludedWarehouseIds(orderId, currentWhId) {
     return excluded;
 }
 
-// Returns the nearest unvisited warehouse. Prefers one with sufficient stock (avail >= reqQty),
-// and if none has enough stock, returns the nearest unvisited warehouse anyway so the manager
-// can pass the order forward or choose to cancel.
 async function findNearestNextWarehouse(orderId, currentWhId, currentCity, originLat, originLng, medName, reqQty) {
     const whRes = await queryDb(
         "SELECT w.warehouse_id, w.city_id, w.manager_id, w.latitude AS wh_lat, w.longitude AS wh_lng, c.name AS city_name, u.latitude AS mgr_lat, u.longitude AS mgr_lng FROM dbo.warehouses w LEFT JOIN dbo.cities c ON w.city_id = c.city_id LEFT JOIN dbo.users u ON w.manager_id = u.user_id"
@@ -214,7 +209,7 @@ async function isRiderBusy(riderId, ignoreOrderId) {
     const dons = donRes.recordset || [];
     for (let i = 0; i < dons.length; i++) {
         const st = String(dons[i].status || "").trim().toLowerCase();
-        if (st !== "delivered" && st !== "completed" && st !== "rejected") {
+        if (st !== "delivered" && st !== "completed" && st !== "rejected" && st !== "cancelled") {
             return true;
         }
     }
@@ -230,7 +225,7 @@ async function isRiderBusy(riderId, ignoreOrderId) {
             continue;
         }
         const st = String(ords[i].status || "").trim().toLowerCase();
-        if (st !== "delivered" && st !== "completed" && st !== "rejected") {
+        if (st !== "delivered" && st !== "completed" && st !== "rejected" && st !== "cancelled") {
             return true;
         }
     }
@@ -342,15 +337,18 @@ router.get("/manager/orders/:email", async (req, res) => {
                 continue;
             }
 
+            const normStatus = String(o.status || "pending").trim().toLowerCase();
+            const hasRider = o.rider_id !== null && o.rider_id !== undefined && Number(o.rider_id) > 0;
+            const readyForRider = normStatus === "van_prepared" && !hasRider;
+
             if (onlyPending) {
-                const st = String(o.status || "pending").trim().toLowerCase();
-                if (st !== "pending") {
+                if (normStatus !== "pending" && !readyForRider) {
                     continue;
                 }
             }
 
             let rider = null;
-            if (o.rider_id) {
+            if (hasRider) {
                 for (let u = 0; u < users.length; u++) {
                     if (Number(users[u].user_id) === Number(o.rider_id)) {
                         rider = users[u];
@@ -367,10 +365,10 @@ router.get("/manager/orders/:email", async (req, res) => {
             const hasSufficientStock = availQty >= reqQty;
 
             const returnedByDispatcher =
-                String(o.status || "pending").trim().toLowerCase() === "pending" &&
+                normStatus === "pending" &&
                 o.dispatcher_id !== null &&
                 o.dispatcher_id !== undefined;
-            const isShortStock = returnedByDispatcher || !hasSufficientStock;
+            const isShortStock = !readyForRider && (returnedByDispatcher || !hasSufficientStock);
 
             const originLat = o.latitude !== null && o.latitude !== undefined ? o.latitude : (ngoUser ? ngoUser.latitude : null);
             const originLng = o.longitude !== null && o.longitude !== undefined ? o.longitude : (ngoUser ? ngoUser.longitude : null);
@@ -391,7 +389,7 @@ router.get("/manager/orders/:email", async (req, res) => {
                 ngo_name: o.ngo_name || (ngoUser ? ngoUser.full_name : "NGO #" + (ngoId || "")),
                 ngo_phone: ngoUser ? ngoUser.phone : "",
                 rider_id: o.rider_id || null,
-                rider_name: rider ? rider.full_name : null,
+                rider_name: rider ? rider.full_name : (o.rider_name || null),
                 medicine_name: medSummary,
                 quantity: reqQty,
                 available_qty: availQty,
@@ -400,6 +398,7 @@ router.get("/manager/orders/:email", async (req, res) => {
                 non_usable_batches: stockInfo.non_usable_batches,
                 can_accept: hasSufficientStock,
                 is_short_stock: isShortStock,
+                ready_for_rider: readyForRider,
                 next_warehouse_id: nextCandidate ? nextCandidate.warehouse_id : null,
                 next_warehouse_name: nextCandidate ? nextCandidate.city_name : null,
                 next_warehouse_stock: nextCandidate ? nextCandidate.avail : 0,
@@ -426,6 +425,7 @@ router.get("/manager/orders/:email", async (req, res) => {
 router.post("/manager/order-action", async (req, res) => {
     const requestId = Number(req.body.request_id || req.body.order_id);
     const norm = String(req.body.status || req.body.action || "").trim().toLowerCase();
+    const riderId = Number(req.body.rider_id || 0);
 
     try {
         const ordRes = await queryDb(
@@ -546,12 +546,55 @@ router.post("/manager/order-action", async (req, res) => {
             });
         }
 
-        if (
-            norm === "approved" ||
-            norm === "assign" ||
-            norm === "riderassigned" ||
-            norm === "stock_verified"
-        ) {
+        if (norm === "assign" || norm === "riderassigned" || norm === "rider_assigned") {
+            if (!riderId) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please select a rider to assign."
+                });
+            }
+
+            const riderRes = await queryDb(
+                "SELECT TOP 1 u.user_id, u.full_name FROM dbo.users u INNER JOIN dbo.roles r ON u.role_id = r.role_id WHERE u.user_id = @rid AND LOWER(r.role_name) = 'rider' AND u.is_active = 1",
+                { rid: riderId }
+            );
+
+            if (riderRes.recordset.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Selected rider is not valid or not active."
+                });
+            }
+
+            const busy = await isRiderBusy(riderId, requestId);
+            if (busy) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Selected rider is currently busy on another active delivery."
+                });
+            }
+
+            const riderName = riderRes.recordset[0].full_name || "";
+
+            await queryDb(
+                "UPDATE dbo.ngo_orders SET rider_id = @rid, rider_name = @rName, status = 'rider_assigned' WHERE order_id = @orderId",
+                {
+                    rid: riderId,
+                    rName: riderName,
+                    orderId: requestId
+                }
+            );
+
+            return res.json({
+                success: true,
+                status: "rider_assigned",
+                rider_id: riderId,
+                rider_name: riderName,
+                message: `Rider ${riderName} assigned to NGO order!`
+            });
+        }
+
+        if (norm === "approved" || norm === "stock_verified") {
             const invRes = await queryDb(
                 "SELECT warehouse_id, medicine_name, quantity, expiry_date, status FROM dbo.inventory"
             );
@@ -579,7 +622,7 @@ router.post("/manager/order-action", async (req, res) => {
             return res.json({
                 success: true,
                 status: "stock_verified",
-                message: "NGO Order approved and sent to warehouse!"
+                message: "NGO Order approved and sent to dispatcher!"
             });
         }
 

@@ -23,6 +23,7 @@ app.use("/api", require("./api/donor/track_donation"));
 
 // Manager Routes
 app.use("/api", require("./api/manager/manager_dashboard"));
+app.use("/api", require("./api/manager/manager_staff"));
 app.use("/api", require("./api/manager/manager_actions"));
 app.use("/api", require("./api/manager/manager_profile"));
 

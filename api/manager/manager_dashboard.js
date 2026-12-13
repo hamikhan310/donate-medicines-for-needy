@@ -60,7 +60,7 @@ router.get("/manager/dashboard/:email", async (req, res) => {
 
         const donRes = await queryDb("SELECT donation_id, donor_id, warehouse_id, city_id, pickup_address, status FROM dbo.donations");
         const invRes = await queryDb("SELECT warehouse_id, status FROM dbo.inventory");
-        const ordRes = await queryDb("SELECT order_id, ngo_user_id, ngo_name, warehouse_id, medicines_summary, total_quantity, package_count, delivery_address, status FROM dbo.ngo_orders ORDER BY order_id DESC");
+        const ordRes = await queryDb("SELECT order_id, ngo_user_id, ngo_name, warehouse_id, rider_id, medicines_summary, total_quantity, package_count, delivery_address, status FROM dbo.ngo_orders ORDER BY order_id DESC");
         const usersRes = await queryDb("SELECT user_id, full_name, city_id, role_id, approval_status, is_active FROM dbo.users");
         const rolesRes = await queryDb("SELECT role_id, role_name FROM dbo.roles");
 
@@ -128,12 +128,16 @@ router.get("/manager/dashboard/:email", async (req, res) => {
             if (belongs) {
                 cityOrders.push(o);
                 const st = String(o.status || "").trim().toLowerCase();
+                const hasRider = o.rider_id !== null && o.rider_id !== undefined && Number(o.rider_id) > 0;
+                const needsRider = st === "van_prepared" && !hasRider;
+
                 if (
                     st === "" ||
                     st === "pending" ||
                     st === "pendingdispatch" ||
                     st === "transferredtonearestwarehouse" ||
-                    st === "dispatched"
+                    st === "dispatched" ||
+                    needsRider
                 ) {
                     pendingOrdersCount = pendingOrdersCount + 1;
                 }

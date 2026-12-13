@@ -1,3 +1,5 @@
+// lib/screens/manager/manager_orders_screen.dart
+
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -18,6 +20,8 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
   bool _isLoading = true;
   bool _isSubmitting = false;
   List<dynamic> _pendingOrders = [];
+  List<dynamic> _activeRiders = [];
+  final Map<int, int> _selectedRiderByOrder = {};
 
   @override
   void initState() {
@@ -39,11 +43,32 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
         .trim();
   }
 
+  Future<void> _fetchRiders(String encodedEmail) async {
+    try {
+      final res = await http.get(
+        Uri.parse('$baseUrl/api/manager/active-riders/$encodedEmail'),
+      );
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        if (data['success'] == true && mounted) {
+          final riders = List<dynamic>.from(data['riders'] ?? []);
+          setState(() {
+            _activeRiders = riders;
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Riders error: $e');
+    }
+  }
+
   Future<void> _fetchData() async {
     setState(() => _isLoading = true);
     try {
       final rawEmail = await _getEmail();
       final email = Uri.encodeComponent(rawEmail);
+
+      await _fetchRiders(email);
 
       final res = await http.get(
         Uri.parse('$baseUrl/api/manager/orders/$email?only_pending=true'),
@@ -52,17 +77,42 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
         final data = jsonDecode(res.body);
         if (data['success'] == true) {
           final List<dynamic> raw = List<dynamic>.from(data['orders'] ?? []);
-          final pendingOnly = raw.where((o) {
+          final filtered = raw.where((o) {
             final st = (o['status'] ?? 'pending')
                 .toString()
                 .trim()
                 .toLowerCase();
-            return st == 'pending';
+            final hasRider =
+                o['rider_id'] != null &&
+                o['rider_id'].toString().trim().isNotEmpty &&
+                o['rider_id'].toString().trim() != '0';
+            final readyForRider =
+                (o['ready_for_rider'] == true) ||
+                (st == 'van_prepared' && !hasRider);
+            return st == 'pending' || readyForRider;
           }).toList();
 
-          setState(() {
-            _pendingOrders = pendingOnly;
-          });
+          if (mounted) {
+            setState(() {
+              _pendingOrders = filtered;
+              for (final o in filtered) {
+                final reqId =
+                    int.tryParse(o['request_id']?.toString() ?? '0') ?? 0;
+                if (reqId > 0 &&
+                    !_selectedRiderByOrder.containsKey(reqId) &&
+                    _activeRiders.isNotEmpty) {
+                  final firstId =
+                      int.tryParse(
+                        _activeRiders.first['user_id']?.toString() ?? '0',
+                      ) ??
+                      0;
+                  if (firstId > 0) {
+                    _selectedRiderByOrder[reqId] = firstId;
+                  }
+                }
+              }
+            });
+          }
         }
       }
     } catch (e) {
@@ -74,15 +124,38 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
     }
   }
 
-  Future<void> _updateOrderStatus(int requestId, String status) async {
+  Future<void> _updateOrderStatus(
+    int requestId,
+    String status, {
+    int? riderId,
+  }) async {
     if (_isSubmitting) return;
+
+    if (status == 'assign' && (riderId == null || riderId <= 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select an active rider first.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isSubmitting = true);
 
     try {
+      final Map<String, dynamic> payload = {
+        'request_id': requestId,
+        'status': status,
+      };
+      if (riderId != null && riderId > 0) {
+        payload['rider_id'] = riderId;
+      }
+
       final res = await http.post(
         Uri.parse('$baseUrl/api/manager/order-action'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'request_id': requestId, 'status': status}),
+        body: jsonEncode(payload),
       );
       final data = jsonDecode(res.body);
       if (!mounted) return;
@@ -126,9 +199,24 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
         0;
     final int nonUsableQty =
         int.tryParse(order['non_usable_qty']?.toString() ?? '0') ?? 0;
+    final String rawStatus = (order['status'] ?? 'pending')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final bool readyForRider =
+        (order['ready_for_rider'] == true) || rawStatus == 'van_prepared';
     final bool canAccept = usableStock >= reqQty;
-    final bool isShortStock = !canAccept;
+    final bool isShortStock = !readyForRider && !canAccept;
     final String? nextWhName = order['next_warehouse_name']?.toString();
+
+    final int currentSelectedRider =
+        _selectedRiderByOrder[reqId] ??
+        (_activeRiders.isNotEmpty
+            ? (int.tryParse(
+                    _activeRiders.first['user_id']?.toString() ?? '0',
+                  ) ??
+                  0)
+            : 0);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -137,9 +225,11 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isShortStock
-              ? Colors.orange.shade300
-              : AppPalette.teal.withValues(alpha: 0.25),
+          color: readyForRider
+              ? AppPalette.teal
+              : (isShortStock
+                    ? Colors.orange.shade300
+                    : AppPalette.teal.withValues(alpha: 0.25)),
           width: 1.4,
         ),
         boxShadow: [
@@ -172,19 +262,25 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: isShortStock
-                      ? const Color(0xFFFFF3E0)
-                      : const Color(0xFFEAF7F5),
+                  color: readyForRider
+                      ? const Color(0xFFE0F2F1)
+                      : (isShortStock
+                            ? const Color(0xFFFFF3E0)
+                            : const Color(0xFFEAF7F5)),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  canAccept ? 'STOCK READY' : 'SHORT STOCK',
+                  readyForRider
+                      ? 'READY FOR RIDER'
+                      : (canAccept ? 'STOCK READY' : 'SHORT STOCK'),
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
-                    color: isShortStock
-                        ? Colors.orange.shade900
-                        : AppPalette.teal,
+                    color: readyForRider
+                        ? AppPalette.teal
+                        : (isShortStock
+                              ? Colors.orange.shade900
+                              : AppPalette.teal),
                   ),
                 ),
               ),
@@ -214,7 +310,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
             width: double.infinity,
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: canAccept
+              color: readyForRider || canAccept
                   ? const Color(0xFFEAF7F5)
                   : const Color(0xFFFFF7DF),
               borderRadius: BorderRadius.circular(10),
@@ -223,16 +319,18 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Total Usable Stock: $usableStock units',
+                  readyForRider
+                      ? 'Dispatcher packed order — assign a rider to deliver.'
+                      : 'Total Usable Stock: $usableStock units',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
-                    color: canAccept
+                    color: readyForRider || canAccept
                         ? AppPalette.teal
                         : const Color(0xFFB45309),
                   ),
                 ),
-                if (nonUsableQty > 0) ...[
+                if (!readyForRider && nonUsableQty > 0) ...[
                   const SizedBox(height: 4),
                   Text(
                     'Non-Usable (<3 days to expiry): $nonUsableQty units',
@@ -261,54 +359,125 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
             ),
           ],
           const SizedBox(height: 18),
-          if (isShortStock && nextWhName != null) ...[
+          if (readyForRider) ...[
+            if (_activeRiders.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'No active riders available in your city right now.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.red,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              )
+            else ...[
+              DropdownButtonFormField<int>(
+                initialValue:
+                    _activeRiders.any(
+                      (r) =>
+                          (int.tryParse(r['user_id']?.toString() ?? '0') ??
+                              0) ==
+                          currentSelectedRider,
+                    )
+                    ? currentSelectedRider
+                    : null,
+                decoration: InputDecoration(
+                  labelText: 'Select Active Rider',
+                  filled: true,
+                  fillColor: AppPalette.fieldBg,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+                items: _activeRiders.map<DropdownMenuItem<int>>((r) {
+                  final int rId =
+                      int.tryParse(r['user_id']?.toString() ?? '0') ?? 0;
+                  final String rName = (r['full_name'] ?? 'Rider').toString();
+                  final String rPhone = (r['phone'] ?? '').toString();
+                  return DropdownMenuItem<int>(
+                    value: rId,
+                    child: Text(rPhone.isNotEmpty ? '$rName ($rPhone)' : rName),
+                  );
+                }).toList(),
+                onChanged: (val) {
+                  if (val != null) {
+                    setState(() => _selectedRiderByOrder[reqId] = val);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+            ],
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: _isSubmitting
+                onPressed: (_isSubmitting || _activeRiders.isEmpty)
                     ? null
-                    : () => _updateOrderStatus(reqId, 'pass_order'),
+                    : () => _updateOrderStatus(
+                        reqId,
+                        'assign',
+                        riderId: currentSelectedRider,
+                      ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.orange.shade800,
+                  backgroundColor: AppPalette.teal,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 13),
                 ),
-                child: Text('Transfer to $nextWhName'),
+                child: const Text('Assign Rider'),
               ),
             ),
-            const SizedBox(height: 10),
-          ],
-          Row(
-            children: [
-              Expanded(
+          ] else ...[
+            if (isShortStock && nextWhName != null) ...[
+              SizedBox(
+                width: double.infinity,
                 child: ElevatedButton(
                   onPressed: _isSubmitting
                       ? null
-                      : () => _updateOrderStatus(reqId, 'not_available'),
+                      : () => _updateOrderStatus(reqId, 'pass_order'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.red,
+                    backgroundColor: Colors.orange.shade800,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 13),
                   ),
-                  child: const Text('Cancel'),
+                  child: Text('Transfer to $nextWhName'),
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: (!canAccept || _isSubmitting)
-                      ? null
-                      : () => _updateOrderStatus(reqId, 'approved'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppPalette.teal,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                  ),
-                  child: const Text('Accept'),
-                ),
-              ),
+              const SizedBox(height: 10),
             ],
-          ),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => _updateOrderStatus(reqId, 'not_available'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: (!canAccept || _isSubmitting)
+                        ? null
+                        : () => _updateOrderStatus(reqId, 'approved'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppPalette.teal,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    child: const Text('Accept'),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

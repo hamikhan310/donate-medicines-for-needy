@@ -28,10 +28,6 @@ class _RiderProfileScreenState extends State<RiderProfileScreen> {
   String statLabel = 'Completed Trips';
   String statValue = '0 trips';
   String role = 'Delivery Rider';
-  String vehicleType = 'Motorbike';
-  String vehicleNo = 'N/A';
-  String availabilitySlot = 'Morning';
-  String availabilityStatus = 'Available';
 
   @override
   void initState() {
@@ -74,13 +70,6 @@ class _RiderProfileScreenState extends State<RiderProfileScreen> {
             statLabel = (data['stat_label'] ?? 'Completed Trips').toString();
             statValue = (data['stat_value'] ?? '0 trips').toString();
             role = (data['role'] ?? 'Delivery Rider').toString();
-            vehicleType = (data['vehicle_type'] ?? 'Motorbike').toString();
-            vehicleNo = (data['vehicle_no'] ?? 'N/A').toString();
-            availabilitySlot = (data['availability_slot'] ?? 'Morning')
-                .toString();
-            availabilityStatus = data['is_available'] == true
-                ? 'Available'
-                : 'Unavailable';
             isLoading = false;
           });
           return;
@@ -255,48 +244,6 @@ class _RiderProfileScreenState extends State<RiderProfileScreen> {
                                     ),
                                     const Divider(),
                                     _DetailRow(label: 'City', value: city),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 18),
-                            const Text(
-                              'Vehicle & Shift Details',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Card(
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                side: const BorderSide(color: AppPalette.line),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Column(
-                                  children: [
-                                    _DetailRow(
-                                      label: 'Vehicle Type',
-                                      value: vehicleType,
-                                    ),
-                                    const Divider(),
-                                    _DetailRow(
-                                      label: 'Vehicle No',
-                                      value: vehicleNo,
-                                    ),
-                                    const Divider(),
-                                    _DetailRow(
-                                      label: 'Shift Slot',
-                                      value: availabilitySlot,
-                                    ),
-                                    const Divider(),
-                                    _DetailRow(
-                                      label: 'Status',
-                                      value: availabilityStatus,
-                                    ),
                                   ],
                                 ),
                               ),

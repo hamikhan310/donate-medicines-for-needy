@@ -2,6 +2,8 @@ const express = require("express");
 const router = express.Router();
 const { queryDb } = require("../../db");
 
+const MIN_DONATION_QTY = 10;
+
 router.get("/donor/medicines", async (req, res) => {
     try {
         const medsRes = await queryDb(
@@ -158,10 +160,10 @@ router.post("/donor/donate-medicine", async (req, res) => {
             const medId = Number(item.medicine_id);
             const qty = Number(item.quantity || 0);
 
-            if (!medId || qty < 3 || !item.expiry_date) {
+            if (!medId || qty < MIN_DONATION_QTY || !item.expiry_date) {
                 return res.status(400).json({
                     success: false,
-                    message: "Each medicine requires valid selection, quantity >= 3, and expiry date."
+                    message: `Each medicine requires valid selection, quantity >= ${MIN_DONATION_QTY}, and expiry date.`
                 });
             }
 

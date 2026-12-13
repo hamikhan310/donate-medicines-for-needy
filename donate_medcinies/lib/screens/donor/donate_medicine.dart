@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
@@ -57,37 +58,26 @@ class DonateMedicineScreen extends StatefulWidget {
 }
 
 class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
+  static const int minDonationQty = 10;
   final String baseUrl = ApiConfig.baseUrl;
 
   List<MedicineModel> allMedicines = [];
-  MedicineModel? selectedMedicine;
-  String selectedCategoryFilter = 'All';
+  final List<DonationCartItem> cartItems = [];
 
   bool isLoadingMedicines = true;
   bool isSubmitting = false;
+  bool isResolvingAddress = false;
+  bool isFetchingLiveLocation = false;
+
+  String savedAddress = '';
+  LatLng? savedLatLng;
 
   bool useSavedAddress = true;
-  String savedAddress = '';
-  double? savedLat;
-  double? savedLng;
+  LatLng? pickedLatLng;
+  String? pickedAddress;
 
-  LatLng selectedLocation = const LatLng(33.6844, 73.0479);
-  final MapController mapController = MapController();
-
-  DateTime? selectedExpiryDate;
-  final medicineSearchController = TextEditingController();
-  final quantityController = TextEditingController();
-  final customAddressController = TextEditingController();
+  final MapController _mapController = MapController();
   final notesController = TextEditingController();
-
-  final List<String> filterCategories = [
-    'All',
-    'Syrup',
-    'Tablet',
-    'Injection',
-    'Other',
-  ];
-  final List<DonationCartItem> cartItems = [];
 
   @override
   void initState() {
@@ -97,36 +87,13 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
 
   @override
   void dispose() {
-    medicineSearchController.dispose();
-    quantityController.dispose();
-    customAddressController.dispose();
     notesController.dispose();
-    mapController.dispose();
+    _mapController.dispose();
     super.dispose();
   }
 
   Future<void> _initScreen() async {
-    await fetchMedicines();
-    await fetchSavedLocation();
-  }
-
-  List<MedicineModel> _getMatchingMedicines(String query) {
-    final q = query.trim().toLowerCase();
-    return allMedicines.where((med) {
-      final matchesText =
-          q.isEmpty ||
-          med.name.toLowerCase().contains(q) ||
-          med.genericName.toLowerCase().contains(q);
-
-      final dbType = med.medicineType.trim().toLowerCase();
-      final matchesCat =
-          selectedCategoryFilter == 'All' ||
-          dbType == selectedCategoryFilter.toLowerCase() ||
-          (selectedCategoryFilter == 'Other' &&
-              !['syrup', 'tablet', 'injection'].contains(dbType));
-
-      return matchesText && matchesCat;
-    }).toList();
+    await Future.wait([fetchMedicines(), fetchSavedLocation()]);
   }
 
   Future<void> fetchMedicines() async {
@@ -153,10 +120,11 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
 
   Future<void> fetchSavedLocation() async {
     try {
-      if (UserSession.loggedInEmail == null) {
+      if (UserSession.loggedInEmail == null ||
+          UserSession.loggedInEmail!.isEmpty) {
         await UserSession.loadSession();
       }
-      final email = UserSession.loggedInEmail ?? '';
+      final email = (UserSession.loggedInEmail ?? '').trim();
       if (email.isEmpty) return;
 
       final res = await http.get(
@@ -178,18 +146,42 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
 
         setState(() {
           savedAddress = addr;
-          savedLat = lat;
-          savedLng = lng;
-          if (useSavedAddress && lat != null && lng != null) {
-            selectedLocation = LatLng(lat, lng);
+          if (lat != null && lng != null) {
+            savedLatLng = LatLng(lat, lng);
+          }
+          if (useSavedAddress && savedLatLng != null) {
+            pickedLatLng = savedLatLng;
+            pickedAddress = addr.isNotEmpty
+                ? addr
+                : 'Saved Location (${lat!.toStringAsFixed(5)}, ${lng!.toStringAsFixed(5)})';
           }
         });
 
-        if (useSavedAddress && lat != null && lng != null) {
-          mapController.move(selectedLocation, 14.0);
+        if (useSavedAddress && savedLatLng != null) {
+          _mapController.move(savedLatLng!, 14.0);
         }
       }
     } catch (_) {}
+  }
+
+  void _applySavedAddress() {
+    if (savedLatLng == null && savedAddress.isEmpty) {
+      _showMsg(
+        'No saved donor address found. Please pick live or map location.',
+        isError: true,
+      );
+      return;
+    }
+
+    final point = savedLatLng ?? const LatLng(33.6844, 73.0479);
+    setState(() {
+      useSavedAddress = true;
+      pickedLatLng = point;
+      pickedAddress = savedAddress.isNotEmpty
+          ? savedAddress
+          : 'Saved Location (${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)})';
+    });
+    _mapController.move(point, 14.0);
   }
 
   Future<String> _reverseGeocodeEnglish(
@@ -213,94 +205,342 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
         if (display.isNotEmpty) return display;
       }
     } catch (_) {}
-    return '';
+    return 'Pinned Location (${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)})';
   }
 
-  void _toggleAddressMode(bool useSaved) {
+  Future<void> _pickLiveAddress() async {
     setState(() {
-      useSavedAddress = useSaved;
-      if (useSavedAddress && savedLat != null && savedLng != null) {
-        selectedLocation = LatLng(savedLat!, savedLng!);
-        mapController.move(selectedLocation, 14.0);
-      }
+      useSavedAddress = false;
+      isFetchingLiveLocation = true;
     });
+
+    try {
+      double liveLat = savedLatLng?.latitude ?? 33.6844;
+      double liveLng = savedLatLng?.longitude ?? 73.0479;
+      String liveAddr = '';
+
+      try {
+        final ipRes = await http.get(Uri.parse('https://ipapi.co/json/'));
+        if (ipRes.statusCode == 200) {
+          final ipData = jsonDecode(ipRes.body);
+          final parsedLat = double.tryParse('${ipData['latitude'] ?? ''}');
+          final parsedLng = double.tryParse('${ipData['longitude'] ?? ''}');
+          if (parsedLat != null && parsedLng != null) {
+            liveLat = parsedLat;
+            liveLng = parsedLng;
+          }
+          final cityPart = (ipData['city'] ?? '').toString().trim();
+          final regionPart = (ipData['region'] ?? '').toString().trim();
+          final countryPart = (ipData['country_name'] ?? '').toString().trim();
+          liveAddr = [
+            cityPart,
+            regionPart,
+            countryPart,
+          ].where((s) => s.isNotEmpty).join(', ');
+        }
+      } catch (_) {}
+
+      if (liveAddr.isEmpty) {
+        liveAddr = await _reverseGeocodeEnglish(liveLat, liveLng);
+      }
+
+      if (!mounted) return;
+      final point = LatLng(liveLat, liveLng);
+      setState(() {
+        pickedLatLng = point;
+        pickedAddress = liveAddr;
+      });
+      _mapController.move(point, 14.0);
+    } finally {
+      if (mounted) setState(() => isFetchingLiveLocation = false);
+    }
   }
 
-  Future<void> pickExpiryDate() async {
+  Future<void> _onMapTap(TapPosition tapPosition, LatLng point) async {
+    setState(() {
+      useSavedAddress = false;
+      pickedLatLng = point;
+      isResolvingAddress = true;
+      pickedAddress =
+          'Pinned Location (${point.latitude.toStringAsFixed(4)}, ${point.longitude.toStringAsFixed(4)})';
+    });
+
+    final display = await _reverseGeocodeEnglish(
+      point.latitude,
+      point.longitude,
+    );
+    if (mounted) {
+      setState(() {
+        pickedAddress = display;
+        isResolvingAddress = false;
+      });
+    }
+  }
+
+  Future<void> _pickExpiryDateInModal(
+    BuildContext modalContext,
+    DateTime? currentDate,
+    ValueChanged<DateTime?> onPicked,
+  ) async {
     final now = DateTime.now();
     final minDate = now.add(const Duration(days: 8));
     final picked = await showDatePicker(
-      context: context,
-      initialDate: selectedExpiryDate ?? minDate,
+      context: modalContext,
+      initialDate: currentDate ?? minDate,
       firstDate: minDate,
       lastDate: DateTime(now.year + 10),
     );
     if (picked != null) {
-      setState(() => selectedExpiryDate = picked);
+      onPicked(picked);
     }
   }
 
-  String formatDate(DateTime d) {
+  String _formatDate(DateTime d) {
     return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   }
 
-  void addMedicineToCart() {
-    if (selectedMedicine == null) {
-      _showMsg(
-        'Please search and select a medicine from the list.',
-        isError: true,
-      );
-      return;
-    }
+  void _openSearchMedicineSheet() {
+    if (allMedicines.isEmpty) return;
 
-    final qty = int.tryParse(quantityController.text.trim()) ?? 0;
-    if (qty < 3) {
-      _showMsg('Minimum quantity is 3 units.', isError: true);
-      return;
-    }
+    final searchCtrl = TextEditingController();
+    final qtyCtrl = TextEditingController(text: '$minDonationQty');
+    MedicineModel? selectedMed;
+    DateTime? chosenExpiry;
 
-    if (selectedExpiryDate == null) {
-      _showMsg('Please select expiry date.', isError: true);
-      return;
-    }
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppPalette.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final query = searchCtrl.text.trim().toLowerCase();
+            final filtered = allMedicines.where((med) {
+              return query.isEmpty ||
+                  med.name.toLowerCase().contains(query) ||
+                  med.genericName.toLowerCase().contains(query) ||
+                  med.medicineType.toLowerCase().contains(query);
+            }).toList();
 
-    setState(() {
-      cartItems.add(
-        DonationCartItem(
-          medicine: selectedMedicine!,
-          category: selectedMedicine!.medicineType,
-          quantity: qty,
-          expiryDate: formatDate(selectedExpiryDate!),
-        ),
-      );
-      selectedMedicine = null;
-      medicineSearchController.clear();
-      quantityController.clear();
-      selectedExpiryDate = null;
-    });
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Search & Add Medicine',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                      color: AppPalette.black,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: searchCtrl,
+                    onChanged: (_) => setModalState(() {}),
+                    decoration: InputDecoration(
+                      hintText: 'Search medicine name, formula, or type...',
+                      prefixIcon: const Icon(Icons.search),
+                      filled: true,
+                      fillColor: AppPalette.fieldBg,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    child: filtered.isEmpty
+                        ? const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Center(
+                              child: Text('No matching medicine found.'),
+                            ),
+                          )
+                        : ListView.builder(
+                            shrinkWrap: true,
+                            itemCount: filtered.length,
+                            itemBuilder: (_, index) {
+                              final med = filtered[index];
+                              final isSelected =
+                                  selectedMed?.medicineId == med.medicineId &&
+                                  selectedMed?.name == med.name;
+
+                              return ListTile(
+                                dense: true,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                tileColor: isSelected
+                                    ? AppPalette.mint.withValues(alpha: 0.45)
+                                    : null,
+                                title: Text(
+                                  med.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${med.genericName} • ${med.medicineType}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                trailing: isSelected
+                                    ? const Icon(
+                                        Icons.check_circle,
+                                        color: AppPalette.teal,
+                                      )
+                                    : null,
+                                onTap: () {
+                                  setModalState(() => selectedMed = med);
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: qtyCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          decoration: const InputDecoration(
+                            labelText: 'Quantity (min 10)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => _pickExpiryDateInModal(
+                            ctx,
+                            chosenExpiry,
+                            (picked) =>
+                                setModalState(() => chosenExpiry = picked),
+                          ),
+                          child: InputDecorator(
+                            decoration: const InputDecoration(
+                              labelText: 'Expiry Date',
+                              border: OutlineInputBorder(),
+                            ),
+                            child: Text(
+                              chosenExpiry != null
+                                  ? _formatDate(chosenExpiry!)
+                                  : 'Pick date',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: chosenExpiry != null
+                                    ? AppPalette.black
+                                    : AppPalette.grey,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppPalette.teal,
+                      foregroundColor: AppPalette.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () {
+                      if (selectedMed == null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Please select a medicine from the list.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      final qty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+                      if (qty < minDonationQty) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Minimum quantity is $minDonationQty units for each donation.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      if (chosenExpiry == null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Please select an expiry date.'),
+                          ),
+                        );
+                        return;
+                      }
+
+                      setState(() {
+                        cartItems.add(
+                          DonationCartItem(
+                            medicine: selectedMed!,
+                            category: selectedMed!.medicineType,
+                            quantity: qty,
+                            expiryDate: _formatDate(chosenExpiry!),
+                          ),
+                        );
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    child: const Text(
+                      'Add to Donation',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> submitDonation() async {
     if (isSubmitting) return;
 
-    final List<DonationCartItem> itemsToSend = List.from(cartItems);
-    if (itemsToSend.isEmpty && selectedMedicine != null) {
-      final qty = int.tryParse(quantityController.text.trim()) ?? 0;
-      if (qty >= 3 && selectedExpiryDate != null) {
-        itemsToSend.add(
-          DonationCartItem(
-            medicine: selectedMedicine!,
-            category: selectedMedicine!.medicineType,
-            quantity: qty,
-            expiryDate: formatDate(selectedExpiryDate!),
-          ),
-        );
-      }
+    if (cartItems.isEmpty) {
+      _showMsg('Please search and add at least one medicine.', isError: true);
+      return;
     }
 
-    if (itemsToSend.isEmpty) {
+    if (cartItems.any((item) => item.quantity < minDonationQty)) {
       _showMsg(
-        'Add at least one medicine (qty >= 3 and expiry date).',
+        'Minimum quantity is $minDonationQty units for each donation.',
+        isError: true,
+      );
+      return;
+    }
+
+    if (pickedLatLng == null || (pickedAddress ?? '').trim().isEmpty) {
+      _showMsg(
+        'Please use saved donor address or pick live/map location.',
         isError: true,
       );
       return;
@@ -308,25 +548,9 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
 
     setState(() => isSubmitting = true);
 
-    String finalAddress;
-    if (useSavedAddress) {
-      finalAddress = savedAddress.isNotEmpty
-          ? savedAddress
-          : 'Saved Location (${selectedLocation.latitude.toStringAsFixed(5)}, ${selectedLocation.longitude.toStringAsFixed(5)})';
-    } else if (customAddressController.text.trim().isNotEmpty) {
-      finalAddress = customAddressController.text.trim();
-    } else {
-      final geocoded = await _reverseGeocodeEnglish(
-        selectedLocation.latitude,
-        selectedLocation.longitude,
-      );
-      finalAddress = geocoded.isNotEmpty
-          ? geocoded
-          : 'Pinned Location (${selectedLocation.latitude.toStringAsFixed(5)}, ${selectedLocation.longitude.toStringAsFixed(5)})';
-    }
-
     try {
-      if (UserSession.loggedInEmail == null) {
+      if (UserSession.loggedInEmail == null ||
+          UserSession.loggedInEmail!.isEmpty) {
         await UserSession.loadSession();
       }
 
@@ -335,11 +559,11 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'email': UserSession.loggedInEmail ?? '',
-          'pickup_address': finalAddress,
-          'pickup_lat': selectedLocation.latitude,
-          'pickup_lng': selectedLocation.longitude,
+          'pickup_address': pickedAddress,
+          'pickup_lat': pickedLatLng!.latitude,
+          'pickup_lng': pickedLatLng!.longitude,
           'notes': notesController.text.trim(),
-          'items': itemsToSend
+          'items': cartItems
               .map(
                 (i) => {
                   'medicine_id': i.medicine.medicineId,
@@ -379,9 +603,9 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
     );
   }
 
-  Widget _sectionLabel(String text) {
+  Widget _label(String text) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Text(
         text,
         style: const TextStyle(
@@ -393,379 +617,289 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
     );
   }
 
-  Widget _autoValueBox(String text, bool active) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
-      decoration: BoxDecoration(
-        color: AppPalette.mint.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        text,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontWeight: active ? FontWeight.w600 : FontWeight.normal,
-          color: active ? AppPalette.teal : AppPalette.grey,
-        ),
-      ),
-    );
-  }
-
-  Widget _inputBox({
-    required TextEditingController controller,
-    required String hint,
-    TextInputType keyboardType = TextInputType.text,
-    int maxLines = 1,
-    Widget? prefixIcon,
-    Widget? suffixIcon,
-    ValueChanged<String>? onChanged,
+  Widget _buildZoomButton({
+    required IconData icon,
+    required VoidCallback onTap,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppPalette.fieldBg,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: TextField(
-        controller: controller,
-        keyboardType: keyboardType,
-        maxLines: maxLines,
-        onChanged: onChanged,
-        decoration: InputDecoration(
-          prefixIcon: prefixIcon,
-          suffixIcon: suffixIcon,
-          hintText: hint,
-          hintStyle: const TextStyle(color: AppPalette.grey, fontSize: 14),
-          border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 14,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _zoomBtn(IconData icon, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
       child: Container(
-        width: 34,
-        height: 34,
+        width: 36,
+        height: 36,
         decoration: BoxDecoration(
           color: AppPalette.white,
           borderRadius: BorderRadius.circular(8),
-          boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3)],
+          boxShadow: const [
+            BoxShadow(
+              color: Colors.black26,
+              blurRadius: 4,
+              offset: Offset(0, 2),
+            ),
+          ],
         ),
-        child: Icon(icon, size: 18, color: AppPalette.black),
+        child: Icon(icon, color: AppPalette.black, size: 20),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final matchingMeds = _getMatchingMedicines(medicineSearchController.text);
+    final mapCenter =
+        pickedLatLng ?? savedLatLng ?? const LatLng(33.6844, 73.0479);
+    final canPop = Navigator.canPop(context);
 
     return Scaffold(
       backgroundColor: AppPalette.white,
-      appBar: AppBar(
-        title: const Text('Donate Medicine'),
-        backgroundColor: AppPalette.white,
-        foregroundColor: AppPalette.black,
-        elevation: 0,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _sectionLabel('Category Filter'),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: filterCategories.map((cat) {
-                final active = selectedCategoryFilter == cat;
-                return ChoiceChip(
-                  label: Text(cat),
-                  selected: active,
-                  selectedColor: AppPalette.teal,
-                  labelStyle: TextStyle(
-                    color: active ? AppPalette.white : AppPalette.black,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  if (canPop) ...[
+                    InkWell(
+                      onTap: () => Navigator.pop(context),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: AppPalette.fieldBg,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.chevron_left,
+                          color: AppPalette.black,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                  ],
+                  const Text(
+                    'Donate Medicine',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: AppPalette.black,
+                    ),
                   ),
-                  onSelected: (_) =>
-                      setState(() => selectedCategoryFilter = cat),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 14),
+                ],
+              ),
+              const SizedBox(height: 20),
 
-            _sectionLabel('Search & Select Medicine *'),
-            _inputBox(
-              controller: medicineSearchController,
-              hint: isLoadingMedicines
-                  ? 'Loading medicines...'
-                  : 'Type medicine name or generic formula...',
-              prefixIcon: const Icon(Icons.search, color: AppPalette.grey),
-              suffixIcon: medicineSearchController.text.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear, color: AppPalette.grey),
-                      onPressed: () {
-                        setState(() {
-                          medicineSearchController.clear();
-                          selectedMedicine = null;
-                        });
-                      },
-                    )
-                  : null,
-              onChanged: (_) => setState(() {
-                selectedMedicine = null;
-              }),
-            ),
-
-            if (!isLoadingMedicines && selectedMedicine == null)
-              Container(
-                margin: const EdgeInsets.only(top: 6),
-                constraints: const BoxConstraints(maxHeight: 190),
-                decoration: BoxDecoration(
-                  color: AppPalette.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: AppPalette.teal.withValues(alpha: 0.25),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _label('Medicines *'),
+                  TextButton.icon(
+                    onPressed: isLoadingMedicines
+                        ? null
+                        : _openSearchMedicineSheet,
+                    icon: const Icon(
+                      Icons.search,
+                      size: 18,
+                      color: AppPalette.teal,
+                    ),
+                    label: const Text(
+                      'Search Medicine',
+                      style: TextStyle(
+                        color: AppPalette.teal,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
-                ),
-                child: matchingMeds.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.all(14),
+                ],
+              ),
+              InkWell(
+                onTap: isLoadingMedicines ? null : _openSearchMedicineSheet,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 15,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppPalette.fieldBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.search,
+                        color: AppPalette.grey,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
                         child: Text(
-                          'No matching medicine found.',
-                          style: TextStyle(color: AppPalette.grey),
+                          isLoadingMedicines
+                              ? 'Loading medicines...'
+                              : 'Search medicine by name or formula...',
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            color: AppPalette.grey,
+                          ),
                         ),
-                      )
-                    : ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: matchingMeds.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (_, idx) {
-                          final med = matchingMeds[idx];
-                          return ListTile(
-                            dense: true,
-                            title: Text(
-                              med.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
+                      ),
+                      const Icon(
+                        Icons.add_circle_outline,
+                        color: AppPalette.teal,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              if (cartItems.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                for (int i = 0; i < cartItems.length; i++)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppPalette.fieldBg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppPalette.line),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                cartItems[i].medicine.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                  color: AppPalette.black,
+                                ),
                               ),
-                            ),
-                            subtitle: Text(
-                              'Formula: ${med.genericName} • ${med.medicineType}',
-                            ),
-                            onTap: () {
-                              setState(() {
-                                selectedMedicine = med;
-                                medicineSearchController.text = med.name;
-                              });
-                            },
-                          );
-                        },
-                      ),
-              ),
-            const SizedBox(height: 14),
-
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _sectionLabel('Formula (Generic Name)'),
-                      _autoValueBox(
-                        selectedMedicine?.genericName ?? 'Auto-filled',
-                        selectedMedicine != null,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _sectionLabel('Category (From DB)'),
-                      _autoValueBox(
-                        selectedMedicine?.medicineType ?? 'Auto-filled',
-                        selectedMedicine != null,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _sectionLabel('Quantity (min 3) *'),
-                      _inputBox(
-                        controller: quantityController,
-                        hint: 'e.g. 10',
-                        keyboardType: TextInputType.number,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _sectionLabel('Expiry Date *'),
-                      InkWell(
-                        onTap: pickExpiryDate,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 15,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppPalette.fieldBg,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            selectedExpiryDate != null
-                                ? formatDate(selectedExpiryDate!)
-                                : 'Pick date',
-                            style: TextStyle(
-                              color: selectedExpiryDate != null
-                                  ? AppPalette.black
-                                  : AppPalette.grey,
-                            ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${cartItems[i].category} • ${cartItems[i].quantity} units • Exp: ${cartItems[i].expiryDate}',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: AppPalette.grey,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    ],
+                        IconButton(
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            color: Colors.red,
+                          ),
+                          onPressed: () {
+                            setState(() => cartItems.removeAt(i));
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                ),
               ],
-            ),
-            const SizedBox(height: 12),
+              const SizedBox(height: 18),
 
-            OutlinedButton.icon(
-              onPressed: addMedicineToCart,
-              icon: const Icon(Icons.add_circle_outline),
-              label: const Text('Add Medicine to Donation List'),
-            ),
-            const SizedBox(height: 12),
-
-            if (cartItems.isNotEmpty) ...[
-              _sectionLabel('Added Medicines (${cartItems.length})'),
-              ...cartItems.asMap().entries.map((entry) {
-                final idx = entry.key;
-                final item = entry.value;
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  child: ListTile(
-                    title: Text('${item.medicine.name} (${item.category})'),
-                    subtitle: Text(
-                      'Formula: ${item.medicine.genericName}\nQty: ${item.quantity} | Exp: ${item.expiryDate}',
-                    ),
-                    isThreeLine: true,
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
-                      tooltip: 'Remove medicine',
-                      onPressed: () => setState(() => cartItems.removeAt(idx)),
+              _label('Pickup Location *'),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _applySavedAddress,
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: useSavedAddress
+                            ? AppPalette.mint.withValues(alpha: 0.5)
+                            : AppPalette.white,
+                        foregroundColor: AppPalette.teal,
+                        side: BorderSide(
+                          color: useSavedAddress
+                              ? AppPalette.teal
+                              : AppPalette.line,
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      icon: const Icon(Icons.bookmark_outline, size: 18),
+                      label: const Text('Saved Address'),
                     ),
                   ),
-                );
-              }),
-              const SizedBox(height: 12),
-            ],
-
-            _sectionLabel('Pickup Address Option'),
-            RadioListTile<bool>(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Use Saved Profile Address (from Signup)'),
-              subtitle: Text(
-                savedAddress.isNotEmpty
-                    ? savedAddress
-                    : (savedLat != null && savedLng != null
-                          ? 'Lat: ${savedLat!.toStringAsFixed(5)}, Lng: ${savedLng!.toStringAsFixed(5)}'
-                          : 'No saved address on profile yet'),
-              ),
-              value: true,
-              groupValue: useSavedAddress,
-              onChanged: (_) => _toggleAddressMode(true),
-            ),
-            RadioListTile<bool>(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Select New Location on Map'),
-              value: false,
-              groupValue: useSavedAddress,
-              onChanged: (_) => _toggleAddressMode(false),
-            ),
-
-            if (!useSavedAddress) ...[
-              _inputBox(
-                controller: customAddressController,
-                hint: 'House / Street / Pickup Address details',
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: isFetchingLiveLocation
+                          ? null
+                          : _pickLiveAddress,
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: !useSavedAddress
+                            ? AppPalette.mint.withValues(alpha: 0.5)
+                            : AppPalette.white,
+                        foregroundColor: AppPalette.teal,
+                        side: BorderSide(
+                          color: !useSavedAddress
+                              ? AppPalette.teal
+                              : AppPalette.line,
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      icon: isFetchingLiveLocation
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.my_location, size: 18),
+                      label: const Text('Live Address'),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
-            ],
 
-            SizedBox(
-              height: 210,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
+              Container(
+                height: 210,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppPalette.line),
+                ),
+                clipBehavior: Clip.antiAlias,
                 child: Stack(
                   children: [
                     FlutterMap(
-                      mapController: mapController,
+                      mapController: _mapController,
                       options: MapOptions(
-                        initialCenter: selectedLocation,
-                        initialZoom: 14.0,
+                        initialCenter: mapCenter,
+                        initialZoom: 13.0,
                         minZoom: 3.0,
                         maxZoom: 18.0,
-                        onTap: (_, point) async {
-                          if (!useSavedAddress) {
-                            setState(() => selectedLocation = point);
-                            final addr = await _reverseGeocodeEnglish(
-                              point.latitude,
-                              point.longitude,
-                            );
-                            if (mounted && addr.isNotEmpty) {
-                              setState(() {
-                                customAddressController.text = addr;
-                              });
-                            }
-                          }
-                        },
+                        onTap: _onMapTap,
                       ),
                       children: [
                         TileLayer(
                           urlTemplate:
                               'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                           userAgentPackageName: 'com.donatemedicines.app',
-                          errorTileCallback: (tile, error, stackTrace) {
-                            debugPrint('Map tile error: $error');
-                          },
                         ),
-                        MarkerLayer(
-                          markers: [
-                            Marker(
-                              point: selectedLocation,
-                              width: 40,
-                              height: 40,
-                              child: const Icon(
-                                Icons.location_on,
-                                color: Colors.red,
-                                size: 38,
+                        if (pickedLatLng != null)
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: pickedLatLng!,
+                                width: 42,
+                                height: 42,
+                                child: const Icon(
+                                  Icons.location_on,
+                                  color: Colors.red,
+                                  size: 38,
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
+                            ],
+                          ),
                       ],
                     ),
                     Positioned(
@@ -773,69 +907,143 @@ class _DonateMedicineScreenState extends State<DonateMedicineScreen> {
                       top: 10,
                       child: Column(
                         children: [
-                          _zoomBtn(Icons.add, () {
-                            mapController.move(
-                              mapController.camera.center,
-                              mapController.camera.zoom + 1,
-                            );
-                          }),
-                          const SizedBox(height: 6),
-                          _zoomBtn(Icons.remove, () {
-                            mapController.move(
-                              mapController.camera.center,
-                              mapController.camera.zoom - 1,
-                            );
-                          }),
+                          _buildZoomButton(
+                            icon: Icons.add,
+                            onTap: () {
+                              final currentZoom = _mapController.camera.zoom;
+                              if (currentZoom < 18.0) {
+                                _mapController.move(
+                                  _mapController.camera.center,
+                                  currentZoom + 1,
+                                );
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          _buildZoomButton(
+                            icon: Icons.remove,
+                            onTap: () {
+                              final currentZoom = _mapController.camera.zoom;
+                              if (currentZoom > 3.0) {
+                                _mapController.move(
+                                  _mapController.camera.center,
+                                  currentZoom - 1,
+                                );
+                              }
+                            },
+                          ),
                         ],
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppPalette.mint.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                'Saved Coordinates — Latitude: ${selectedLocation.latitude.toStringAsFixed(6)}, '
-                'Longitude: ${selectedLocation.longitude.toStringAsFixed(6)}',
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppPalette.teal,
+              const SizedBox(height: 10),
+
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: AppPalette.fieldBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.pin_drop_outlined,
+                      color: AppPalette.teal,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        isResolvingAddress
+                            ? 'Fetching pinned address...'
+                            : (pickedAddress ??
+                                  'Choose Saved Address, Live Address, or tap on the map.'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: pickedAddress == null
+                              ? AppPalette.grey
+                              : AppPalette.black,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-            const SizedBox(height: 14),
+              const SizedBox(height: 18),
 
-            _sectionLabel('Notes (Optional)'),
-            _inputBox(
-              controller: notesController,
-              hint: 'Additional instructions...',
-              maxLines: 2,
-            ),
-            const SizedBox(height: 20),
-
-            ElevatedButton(
-              onPressed: isSubmitting ? null : submitDonation,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppPalette.teal,
-                foregroundColor: AppPalette.white,
-                padding: const EdgeInsets.symmetric(vertical: 15),
-              ),
-              child: isSubmitting
-                  ? const CircularProgressIndicator(color: AppPalette.white)
-                  : Text(
-                      cartItems.isNotEmpty
-                          ? 'Confirm Donation (${cartItems.length} Medicine${cartItems.length > 1 ? 's' : ''})'
-                          : 'Confirm Donation',
+              _label('Notes (Optional)'),
+              Container(
+                decoration: BoxDecoration(
+                  color: AppPalette.fieldBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: TextField(
+                  controller: notesController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    hintText: 'Additional pickup instructions...',
+                    hintStyle: TextStyle(color: AppPalette.grey, fontSize: 14),
+                    border: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
                     ),
-            ),
-          ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppPalette.mint.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Text(
+                  'Minimum 10 units per medicine item. Unused, unexpired medicines are routed to your local warehouse and verified NGOs.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: AppPalette.teal,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 22),
+
+              InkWell(
+                onTap: isSubmitting ? null : submitDonation,
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  decoration: BoxDecoration(
+                    color: isSubmitting ? AppPalette.grey : AppPalette.teal,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Center(
+                    child: Text(
+                      isSubmitting
+                          ? 'Submitting...'
+                          : (cartItems.isNotEmpty
+                                ? 'Confirm Donation (${cartItems.length} Medicine${cartItems.length > 1 ? 's' : ''})'
+                                : 'Confirm Donation'),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: AppPalette.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
+          ),
         ),
       ),
     );
