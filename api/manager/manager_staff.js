@@ -15,6 +15,32 @@ function dateStr(val) {
     return String(val).slice(0, 10);
 }
 
+async function isRiderBusy(riderId) {
+    const donRes = await queryDb(
+        "SELECT donation_id, status FROM dbo.donations WHERE rider_id = @riderId",
+        { riderId: Number(riderId) }
+    );
+    for (const d of donRes.recordset || []) {
+        const st = String(d.status || "").trim().toLowerCase();
+        if (st && st !== "delivered" && st !== "completed" && st !== "rejected" && st !== "cancelled") {
+            return true;
+        }
+    }
+
+    const ordRes = await queryDb(
+        "SELECT order_id, status FROM dbo.ngo_orders WHERE rider_id = @riderId",
+        { riderId: Number(riderId) }
+    );
+    for (const o of ordRes.recordset || []) {
+        const st = String(o.status || "").trim().toLowerCase();
+        if (st && st !== "delivered" && st !== "completed" && st !== "rejected" && st !== "cancelled") {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 async function getManagerCtx(email) {
     const cleanEmail = String(email || "").trim().toLowerCase();
     const uRes = await queryDb(
@@ -117,7 +143,25 @@ router.get("/manager/active-riders/:email", async (req, res) => {
         }
 
         const result = await queryDb(
-            "SELECT u.user_id, u.full_name, u.phone FROM dbo.users u INNER JOIN dbo.roles r ON u.role_id = r.role_id WHERE LOWER(r.role_name) = 'rider' AND u.city_id = @cityId AND LOWER(u.approval_status) = 'approved' AND u.is_active = 1 AND u.is_available = 1 ORDER BY u.full_name ASC",
+            `SELECT u.user_id, u.full_name, u.phone
+             FROM dbo.users u
+             INNER JOIN dbo.roles r ON u.role_id = r.role_id
+             WHERE LOWER(r.role_name) = 'rider'
+               AND u.city_id = @cityId
+               AND LOWER(u.approval_status) = 'approved'
+               AND u.is_active = 1
+               AND u.is_available = 1
+               AND NOT EXISTS (
+                   SELECT 1 FROM dbo.donations d
+                   WHERE d.rider_id = u.user_id
+                     AND LOWER(ISNULL(d.status, '')) NOT IN ('delivered', 'completed', 'rejected', 'cancelled', '')
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM dbo.ngo_orders o
+                   WHERE o.rider_id = u.user_id
+                     AND LOWER(ISNULL(o.status, '')) NOT IN ('delivered', 'completed', 'rejected', 'cancelled', '')
+               )
+             ORDER BY u.full_name ASC`,
             { cityId: ctx.city_id }
         );
 
@@ -180,9 +224,21 @@ router.post("/manager/donation-action", async (req, res) => {
                 });
             }
 
+            const busy = await isRiderBusy(riderId);
+            if (busy) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Selected rider is currently busy on another active pickup or delivery."
+                });
+            }
+
             await queryDb(
                 "UPDATE dbo.donations SET rider_id = @rid, status = 'RiderAssigned' WHERE donation_id = @id",
                 { rid: riderId, id: donationId }
+            );
+            await queryDb(
+                "UPDATE dbo.users SET is_available = 0 WHERE user_id = @rid",
+                { rid: riderId }
             );
             return res.status(200).json({
                 success: true,

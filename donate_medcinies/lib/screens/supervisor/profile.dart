@@ -31,7 +31,6 @@ class _SupervisorProfileScreenState extends State<SupervisorProfileScreen> {
   String activeWarehouses = '0';
   String totalManagers = '0';
   String officeAddress = 'Head Office';
-  String officeCoordinates = 'N/A';
 
   @override
   void initState() {
@@ -64,8 +63,7 @@ class _SupervisorProfileScreenState extends State<SupervisorProfileScreen> {
             activeWarehouses = (data['active_warehouses'] ?? '0').toString();
             totalManagers = (data['total_managers'] ?? '0').toString();
             officeAddress = (data['office_address'] ?? city).toString();
-            officeCoordinates = (data['office_coordinates'] ?? 'N/A')
-                .toString();
+
             isLoading = false;
           });
           return;
@@ -276,11 +274,6 @@ class _SupervisorProfileScreenState extends State<SupervisorProfileScreen> {
                                     _DetailRow(
                                       label: 'Office Address',
                                       value: officeAddress,
-                                    ),
-                                    const Divider(),
-                                    _DetailRow(
-                                      label: 'Coordinates',
-                                      value: officeCoordinates,
                                     ),
                                   ],
                                 ),

@@ -29,6 +29,13 @@ async function handleRiderStatusUpdate(req, res) {
                 { status: newOrderStatus, orderId: targetOrderId }
             );
 
+            if (newOrderStatus === "delivered") {
+                await queryDb(
+                    "UPDATE dbo.users SET is_available = 1 WHERE user_id = (SELECT rider_id FROM dbo.ngo_orders WHERE order_id = @orderId)",
+                    { orderId: targetOrderId }
+                );
+            }
+
             return res.status(200).json({
                 success: true,
                 status: newOrderStatus,
@@ -62,6 +69,10 @@ async function handleRiderStatusUpdate(req, res) {
         if (statusLower === "delivered" || statusLower === "completed") {
             await queryDb(
                 "UPDATE dbo.donations SET status = 'delivered' WHERE donation_id = @donId",
+                { donId: targetDonId }
+            );
+            await queryDb(
+                "UPDATE dbo.users SET is_available = 1 WHERE user_id = (SELECT rider_id FROM dbo.donations WHERE donation_id = @donId)",
                 { donId: targetDonId }
             );
 

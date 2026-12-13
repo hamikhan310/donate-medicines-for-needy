@@ -54,8 +54,15 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
         final data = jsonDecode(res.body);
         if (data['success'] == true && mounted) {
           final riders = List<dynamic>.from(data['riders'] ?? []);
+          final activeIds = riders
+              .map((r) => int.tryParse(r['user_id']?.toString() ?? '0') ?? 0)
+              .where((id) => id > 0)
+              .toSet();
           setState(() {
             _activeRiders = riders;
+            _selectedRiderByOrder.removeWhere(
+              (_, rId) => !activeIds.contains(rId),
+            );
           });
         }
       }

@@ -213,7 +213,7 @@ async function isRiderBusy(riderId, ignoreOrderId) {
     const dons = donRes.recordset || [];
     for (let i = 0; i < dons.length; i++) {
         const st = String(dons[i].status || "").trim().toLowerCase();
-        if (st !== "delivered" && st !== "completed" && st !== "rejected" && st !== "cancelled") {
+        if (st && st !== "delivered" && st !== "completed" && st !== "rejected" && st !== "cancelled") {
             return true;
         }
     }
@@ -229,7 +229,7 @@ async function isRiderBusy(riderId, ignoreOrderId) {
             continue;
         }
         const st = String(ords[i].status || "").trim().toLowerCase();
-        if (st !== "delivered" && st !== "completed" && st !== "rejected" && st !== "cancelled") {
+        if (st && st !== "delivered" && st !== "completed" && st !== "rejected" && st !== "cancelled") {
             return true;
         }
     }
@@ -604,6 +604,10 @@ router.post("/manager/order-action", async (req, res) => {
                     rName: riderName,
                     orderId: requestId
                 }
+            );
+            await queryDb(
+                "UPDATE dbo.users SET is_available = 0 WHERE user_id = @rid",
+                { rid: riderId }
             );
 
             return res.json({

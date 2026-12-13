@@ -31,7 +31,6 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
   String warehouseName = 'N/A';
   String warehouseAddress = 'N/A';
   String warehouseMapAddress = '';
-  String warehouseCoordinates = 'N/A';
 
   @override
   void initState() {
@@ -94,8 +93,6 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
             warehouseName = (data['warehouse_name'] ?? 'N/A').toString();
             warehouseAddress = (data['warehouse_address'] ?? 'N/A').toString();
             warehouseMapAddress = (data['warehouse_map_address'] ?? '')
-                .toString();
-            warehouseCoordinates = (data['warehouse_coordinates'] ?? 'N/A')
                 .toString();
             isLoading = false;
           });
@@ -322,11 +319,6 @@ class _StaffProfileScreenState extends State<StaffProfileScreen> {
                                         value: warehouseMapAddress,
                                       ),
                                     ],
-                                    const Divider(),
-                                    _DetailRow(
-                                      label: 'Coordinates',
-                                      value: warehouseCoordinates,
-                                    ),
                                   ],
                                 ),
                               ),
