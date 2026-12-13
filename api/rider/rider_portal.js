@@ -9,7 +9,7 @@ router.get("/rider/portal", async (req, res) => {
         let rider = null;
         if (email) {
             const uRes = await queryDb(
-                "SELECT TOP 1 u.user_id, u.full_name, u.email, u.phone, u.city_id, u.vehicle_type, u.vehicle_no, u.availability_slot, u.is_available, c.name AS city_name FROM dbo.users u LEFT JOIN dbo.cities c ON u.city_id = c.city_id WHERE LOWER(u.email) = @email",
+                "SELECT TOP 1 u.user_id, u.full_name, u.email, u.phone, u.city_id, u.is_available, c.name AS city_name FROM dbo.users u LEFT JOIN dbo.cities c ON u.city_id = c.city_id WHERE LOWER(u.email) = @email",
                 { email: email }
             );
             if (uRes.recordset.length > 0) {
@@ -27,7 +27,7 @@ router.get("/rider/portal", async (req, res) => {
                 { riderId: riderId }
             );
             ordRes = await queryDb(
-                "SELECT o.order_id, o.order_code, o.warehouse_id, o.ngo_name, o.medicines_summary, o.total_quantity, o.delivery_address, o.latitude, o.longitude, o.handover_slot, o.status, u.phone AS ngo_phone FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id WHERE o.rider_id = @riderId ORDER BY o.order_id DESC",
+                "SELECT o.order_id, o.order_code, o.warehouse_id, o.ngo_name, o.medicines_summary, o.total_quantity, o.delivery_address, o.latitude, o.longitude, o.status, u.phone AS ngo_phone FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id WHERE o.rider_id = @riderId ORDER BY o.order_id DESC",
                 { riderId: riderId }
             );
         } else {
@@ -35,7 +35,7 @@ router.get("/rider/portal", async (req, res) => {
                 "SELECT d.donation_id, d.warehouse_id, d.medicine_name, d.quantity, d.pickup_address, d.pickup_lat, d.pickup_lng, d.notes, d.status, u.full_name AS donor_name, u.phone AS donor_phone FROM dbo.donations d LEFT JOIN dbo.users u ON d.donor_id = u.user_id ORDER BY d.donation_id DESC"
             );
             ordRes = await queryDb(
-                "SELECT o.order_id, o.order_code, o.warehouse_id, o.ngo_name, o.medicines_summary, o.total_quantity, o.delivery_address, o.latitude, o.longitude, o.handover_slot, o.status, u.phone AS ngo_phone FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id ORDER BY o.order_id DESC"
+                "SELECT o.order_id, o.order_code, o.warehouse_id, o.ngo_name, o.medicines_summary, o.total_quantity, o.delivery_address, o.latitude, o.longitude, o.status, u.phone AS ngo_phone FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id ORDER BY o.order_id DESC"
             );
         }
 
@@ -147,7 +147,6 @@ router.get("/rider/portal", async (req, res) => {
                 warehouse_lng: whLng,
                 pickup_lat: o.latitude,
                 pickup_lng: o.longitude,
-                pickup_time: o.handover_slot || "Today",
                 notes: "",
                 donor_name: o.ngo_name || "NGO",
                 donor_phone: o.ngo_phone || "",
@@ -179,27 +178,15 @@ router.get("/rider/portal", async (req, res) => {
 router.post("/rider/availability", async (req, res) => {
     const email = String(req.body.email || "").trim().toLowerCase();
     const isAvailable = req.body.is_available ? 1 : 0;
-    const slot = String(req.body.availability_slot || "").trim();
 
     try {
-        if (slot) {
-            await queryDb(
-                "UPDATE dbo.users SET is_available = @avail, availability_slot = @slot WHERE LOWER(email) = @email",
-                {
-                    avail: isAvailable,
-                    slot: slot,
-                    email: email
-                }
-            );
-        } else {
-            await queryDb(
-                "UPDATE dbo.users SET is_available = @avail WHERE LOWER(email) = @email",
-                {
-                    avail: isAvailable,
-                    email: email
-                }
-            );
-        }
+        await queryDb(
+            "UPDATE dbo.users SET is_available = @avail WHERE LOWER(email) = @email",
+            {
+                avail: isAvailable,
+                email: email
+            }
+        );
 
         return res.status(200).json({
             success: true,

@@ -29,7 +29,6 @@ class _NgoProfileScreenState extends State<NgoProfileScreen> {
   String statValue = '0 orders';
   String role = 'NGO';
   String ngoAddress = 'N/A';
-  String ngoMapAddress = '';
   String ngoCoordinates = 'N/A';
 
   @override
@@ -61,7 +60,6 @@ class _NgoProfileScreenState extends State<NgoProfileScreen> {
             statValue = (data['stat_value'] ?? '0 orders').toString();
             role = (data['role'] ?? 'NGO').toString().toUpperCase();
             ngoAddress = (data['ngo_address'] ?? 'N/A').toString();
-            ngoMapAddress = (data['ngo_map_address'] ?? '').toString();
             ngoCoordinates = (data['ngo_coordinates'] ?? 'N/A').toString();
             isLoading = false;
           });
@@ -265,13 +263,6 @@ class _NgoProfileScreenState extends State<NgoProfileScreen> {
                                       label: 'Address',
                                       value: ngoAddress,
                                     ),
-                                    if (ngoMapAddress.isNotEmpty) ...[
-                                      const Divider(),
-                                      _DetailRow(
-                                        label: 'Map Address',
-                                        value: ngoMapAddress,
-                                      ),
-                                    ],
                                     const Divider(),
                                     _DetailRow(
                                       label: 'Coordinates',

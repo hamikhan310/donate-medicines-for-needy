@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const { queryDb } = require("../../db");
 
+const NAME_REGEX = /^[a-zA-Z]+(?:\s+[a-zA-Z]+)*$/;
 const GMAIL_REGEX = /^[a-zA-Z0-9._]+@gmail\.com$/;
 const PHONE_REGEX = /^03\d{9}$/;
 
@@ -26,10 +27,6 @@ router.get("/profile/details", async (req, res) => {
                 u.address,
                 u.latitude,
                 u.longitude,
-                u.ngo_registration_no,
-                u.vehicle_type,
-                u.vehicle_no,
-                u.availability_slot,
                 u.is_available,
                 c.name AS city_name,
                 c.province_name,
@@ -62,10 +59,6 @@ router.get("/profile/details", async (req, res) => {
                 address: u.address || "",
                 latitude: u.latitude !== null && u.latitude !== undefined ? Number(u.latitude) : null,
                 longitude: u.longitude !== null && u.longitude !== undefined ? Number(u.longitude) : null,
-                ngo_registration_no: u.ngo_registration_no || "",
-                vehicle_type: u.vehicle_type || "Motorbike",
-                vehicle_no: u.vehicle_no || "",
-                availability_slot: u.availability_slot || "Morning",
                 is_available: u.is_available ? true : false
             }
         });
@@ -86,12 +79,6 @@ router.post("/profile/update", async (req, res) => {
     const provinceName = String(req.body.province_name || "").trim().toLowerCase();
     const cityName = String(req.body.city_name || "").trim().toLowerCase();
     const address = String(req.body.address || "").trim();
-    const registrationNo = String(
-        req.body.registration_no || req.body.ngo_registration_no || ""
-    ).trim();
-    const vehicleType = String(req.body.vehicle_type || "").trim() || null;
-    const vehicleNo = String(req.body.vehicle_no || "").trim() || null;
-    const availabilitySlot = String(req.body.availability_slot || "").trim() || null;
     const isAvailable =
         req.body.is_available !== undefined ? (req.body.is_available ? 1 : 0) : null;
 
@@ -169,6 +156,13 @@ router.post("/profile/update", async (req, res) => {
             });
         }
 
+        if (fullName && !NAME_REGEX.test(fullName)) {
+            return res.status(400).json({
+                success: false,
+                message: "Full name must contain only alphabets (no numbers or special characters)."
+            });
+        }
+
         const finalFullName = fullName || String(existingUser.full_name || "").trim();
         if (!finalFullName) {
             return res.status(400).json({
@@ -209,7 +203,6 @@ router.post("/profile/update", async (req, res) => {
             }
         }
 
-        // Managers cannot change their assigned province or city; other roles keep existing when blank
         let cityId = existingUser.city_id;
         let finalProvince = String(existingUser.existing_province_name || "").trim();
         let finalCity = String(existingUser.existing_city_name || "").trim();
@@ -281,10 +274,6 @@ router.post("/profile/update", async (req, res) => {
                  address = @address,
                  latitude = @latitude,
                  longitude = @longitude,
-                 ngo_registration_no = CASE WHEN @roleName = 'ngo' THEN COALESCE(@ngoRegNo, ngo_registration_no) ELSE ngo_registration_no END,
-                 vehicle_type = CASE WHEN @roleName = 'rider' THEN COALESCE(@vehicleType, vehicle_type) ELSE vehicle_type END,
-                 vehicle_no = CASE WHEN @roleName = 'rider' THEN COALESCE(@vehicleNo, vehicle_no) ELSE vehicle_no END,
-                 availability_slot = CASE WHEN @roleName = 'rider' THEN COALESCE(@availabilitySlot, availability_slot) ELSE availability_slot END,
                  is_available = CASE WHEN @roleName = 'rider' THEN COALESCE(@isAvailable, is_available) ELSE is_available END
              WHERE user_id = @userId`,
             {
@@ -297,10 +286,6 @@ router.post("/profile/update", async (req, res) => {
                 latitude: finalLat,
                 longitude: finalLng,
                 roleName: roleName,
-                ngoRegNo: registrationNo || null,
-                vehicleType: vehicleType,
-                vehicleNo: vehicleNo,
-                availabilitySlot: availabilitySlot,
                 isAvailable: isAvailable
             }
         );

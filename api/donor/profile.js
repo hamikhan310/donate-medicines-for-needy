@@ -49,9 +49,6 @@ router.get("/donor-profile", async (req, res) => {
         const userAddr = String(user.address || "").trim();
         const recentPickupAddr = String(latestLoc.pickup_address || "").trim();
         const donorAddress = userAddr || recentPickupAddr || "N/A";
-        const donorMapAddress = userAddr && recentPickupAddr && userAddr !== recentPickupAddr
-            ? recentPickupAddr
-            : "";
 
         const lat = user.latitude ?? latestLoc.pickup_lat;
         const lng = user.longitude ?? latestLoc.pickup_lng;
@@ -71,7 +68,6 @@ router.get("/donor-profile", async (req, res) => {
             stat_label: "Total Donated",
             stat_value: `${totalMedicines} medicines`,
             donor_address: donorAddress,
-            donor_map_address: donorMapAddress,
             donor_coordinates: donorCoordinates
         });
     } catch (err) {

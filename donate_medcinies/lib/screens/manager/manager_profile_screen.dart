@@ -28,7 +28,6 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
   String statValue = '0 units';
   String role = 'Warehouse Manager';
   String warehouseAddress = 'N/A';
-  String warehouseMapAddress = '';
   String warehouseCoordinates = 'N/A';
 
   @override
@@ -60,8 +59,6 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
             statValue = (data['stat_value'] ?? '0 units').toString();
             role = (data['role'] ?? 'Warehouse Manager').toString();
             warehouseAddress = (data['warehouse_address'] ?? 'N/A').toString();
-            warehouseMapAddress = (data['warehouse_map_address'] ?? '')
-                .toString();
             warehouseCoordinates = (data['warehouse_coordinates'] ?? 'N/A')
                 .toString();
             isLoading = false;
@@ -265,13 +262,6 @@ class _ManagerProfileScreenState extends State<ManagerProfileScreen> {
                                       label: 'Address',
                                       value: warehouseAddress,
                                     ),
-                                    if (warehouseMapAddress.isNotEmpty) ...[
-                                      const Divider(),
-                                      _DetailRow(
-                                        label: 'Map Address',
-                                        value: warehouseMapAddress,
-                                      ),
-                                    ],
                                     const Divider(),
                                     _DetailRow(
                                       label: 'Coordinates',

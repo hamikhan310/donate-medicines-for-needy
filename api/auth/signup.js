@@ -4,6 +4,29 @@ const { queryDb } = require("../../db");
 
 const GMAIL_REGEX = /^[a-zA-Z0-9._]+@gmail\.com$/;
 const PHONE_REGEX = /^03\d{9}$/;
+const WAREHOUSE_STAFF_ROLES = new Set(["manager", "sorter", "dispatcher", "rider"]);
+
+const CITY_COORDS = {
+    karachi: { lat: 24.8607, lng: 67.0011 },
+    hyderabad: { lat: 25.396, lng: 68.3578 },
+    sukkur: { lat: 27.7131, lng: 68.8492 },
+    quetta: { lat: 30.1798, lng: 66.975 },
+    multan: { lat: 30.1575, lng: 71.5249 },
+    faisalabad: { lat: 31.4504, lng: 73.135 },
+    lahore: { lat: 31.5204, lng: 74.3587 },
+    rawalpindi: { lat: 33.5651, lng: 73.0169 },
+    islamabad: { lat: 33.6844, lng: 73.0479 },
+    peshawar: { lat: 34.0151, lng: 71.5249 }
+};
+
+function formatTitleCase(text) {
+    return String(text || "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+        .join(" ");
+}
 
 router.get("/locations", async (req, res) => {
     try {
@@ -53,14 +76,8 @@ async function handleSignup(req, res) {
     const password = String(req.body.password || "");
     const recoveryPhrase = String(req.body.recovery_phrase || "").trim();
     const roleName = String(req.body.role_name || req.body.role || "").trim().toLowerCase();
-    const cityName = String(req.body.city_name || "").trim().toLowerCase();
-    const address = String(req.body.address || "").trim();
-    const registrationNo = String(
-        req.body.registration_no || req.body.ngo_registration_no || ""
-    ).trim();
-    const vehicleType = String(req.body.vehicle_type || "").trim() || null;
-    const vehicleNo = String(req.body.vehicle_no || "").trim() || null;
-    const availabilitySlot = String(req.body.availability_slot || "").trim() || null;
+    const cityName = String(req.body.city_name || req.body.city || "").trim().toLowerCase();
+    const rawAddress = String(req.body.address || "").trim();
 
     let latitude = null;
     if (req.body.latitude !== undefined && req.body.latitude !== null && req.body.latitude !== "") {
@@ -90,7 +107,7 @@ async function handleSignup(req, res) {
         const requiresLocation = roleName === "donor" || roleName === "ngo";
         if (
             requiresLocation &&
-            (!address ||
+            (!rawAddress ||
                 latitude === null ||
                 longitude === null ||
                 Number.isNaN(latitude) ||
@@ -136,22 +153,85 @@ async function handleSignup(req, res) {
             });
         }
 
-        const cityResult = await queryDb(
-            "SELECT TOP 1 city_id FROM dbo.cities WHERE LOWER(name) = @cityName",
-            { cityName: cityName }
-        );
-        const cityId = cityResult.recordset.length > 0 ? cityResult.recordset[0].city_id : null;
+        let cityId = null;
+        let resolvedCityName = formatTitleCase(cityName);
+
+        if (cityName) {
+            const cityResult = await queryDb(
+                "SELECT TOP 1 city_id, name FROM dbo.cities WHERE LOWER(name) = @cityName",
+                { cityName: cityName }
+            );
+            if (cityResult.recordset.length > 0) {
+                cityId = cityResult.recordset[0].city_id;
+                resolvedCityName = String(cityResult.recordset[0].name || resolvedCityName).trim();
+            }
+        }
+
+        const fallbackCoords = CITY_COORDS[resolvedCityName.toLowerCase()] || { lat: null, lng: null };
+        let finalLat =
+            latitude !== null && !Number.isNaN(latitude) && latitude !== 0
+                ? latitude
+                : fallbackCoords.lat;
+        let finalLng =
+            longitude !== null && !Number.isNaN(longitude) && longitude !== 0
+                ? longitude
+                : fallbackCoords.lng;
+
+        const defaultWhAddress = resolvedCityName
+            ? `${resolvedCityName} Central Warehouse`
+            : "Central Warehouse";
+        let finalAddress = rawAddress || (WAREHOUSE_STAFF_ROLES.has(roleName) ? defaultWhAddress : null);
 
         if (cityId) {
             const whResult = await queryDb(
-                "SELECT TOP 1 warehouse_id FROM dbo.warehouses WHERE city_id = @cityId",
+                "SELECT TOP 1 warehouse_id, address, latitude, longitude FROM dbo.warehouses WHERE city_id = @cityId",
                 { cityId: cityId }
             );
+
             if (whResult.recordset.length === 0) {
+                const whInsertAddress = WAREHOUSE_STAFF_ROLES.has(roleName)
+                    ? (rawAddress || defaultWhAddress)
+                    : (rawAddress || defaultWhAddress);
+
                 await queryDb(
-                    "INSERT INTO dbo.warehouses (city_id) VALUES (@cityId)",
-                    { cityId: cityId }
+                    "INSERT INTO dbo.warehouses (city_id, address, latitude, longitude) VALUES (@cityId, @address, @latitude, @longitude)",
+                    {
+                        cityId: cityId,
+                        address: whInsertAddress,
+                        latitude: finalLat,
+                        longitude: finalLng
+                    }
                 );
+                finalAddress = whInsertAddress;
+            } else {
+                const whRow = whResult.recordset[0];
+                const existingWhAddr = String(whRow.address || "").trim();
+                const whLat =
+                    whRow.latitude !== null && whRow.latitude !== undefined && Number(whRow.latitude) !== 0
+                        ? Number(whRow.latitude)
+                        : finalLat;
+                const whLng =
+                    whRow.longitude !== null && whRow.longitude !== undefined && Number(whRow.longitude) !== 0
+                        ? Number(whRow.longitude)
+                        : finalLng;
+
+                if (WAREHOUSE_STAFF_ROLES.has(roleName)) {
+                    const resolvedWhAddr = existingWhAddr || rawAddress || defaultWhAddress;
+                    if (!existingWhAddr || whRow.latitude === null || whRow.longitude === null) {
+                        await queryDb(
+                            "UPDATE dbo.warehouses SET address = @address, latitude = @latitude, longitude = @longitude WHERE warehouse_id = @whId",
+                            {
+                                whId: Number(whRow.warehouse_id),
+                                address: resolvedWhAddr,
+                                latitude: whLat,
+                                longitude: whLng
+                            }
+                        );
+                    }
+                    finalAddress = resolvedWhAddr;
+                    finalLat = whLat;
+                    finalLng = whLng;
+                }
             }
         }
 
@@ -159,13 +239,8 @@ async function handleSignup(req, res) {
         const approvalStatus = isAutoApproved ? "approved" : "pending";
         const isActive = isAutoApproved ? 1 : 0;
 
-        let ngoRegFinal = null;
-        if (roleName === "ngo") {
-            ngoRegFinal = registrationNo || `NGO-${Date.now()}`;
-        }
-
         await queryDb(
-            "INSERT INTO dbo.users (full_name, email, phone, password, recovery_phrase, role_id, city_id, address, latitude, longitude, approval_status, is_active, ngo_registration_no, vehicle_type, vehicle_no, availability_slot, is_available) VALUES (@fullName, @email, @phone, @password, @recoveryPhrase, @roleId, @cityId, @address, @latitude, @longitude, @approvalStatus, @isActive, @ngoRegNo, @vehicleType, @vehicleNo, @availabilitySlot, 1)",
+            "INSERT INTO dbo.users (full_name, email, phone, password, recovery_phrase, role_id, city_id, address, latitude, longitude, approval_status, is_active, is_available) VALUES (@fullName, @email, @phone, @password, @recoveryPhrase, @roleId, @cityId, @address, @latitude, @longitude, @approvalStatus, @isActive, 1)",
             {
                 fullName: fullName,
                 email: email,
@@ -174,24 +249,20 @@ async function handleSignup(req, res) {
                 recoveryPhrase: recoveryPhrase,
                 roleId: roleId,
                 cityId: cityId,
-                address: address || null,
-                latitude: latitude,
-                longitude: longitude,
+                address: finalAddress,
+                latitude: finalLat,
+                longitude: finalLng,
                 approvalStatus: approvalStatus,
-                isActive: isActive,
-                ngoRegNo: ngoRegFinal,
-                vehicleType: vehicleType,
-                vehicleNo: vehicleNo,
-                availabilitySlot: availabilitySlot
+                isActive: isActive
             }
         );
 
         return res.status(200).json({
             success: true,
             approval_status: approvalStatus,
-            address: address || null,
-            latitude: latitude,
-            longitude: longitude
+            address: finalAddress,
+            latitude: finalLat,
+            longitude: finalLng
         });
     } catch (err) {
         return res.status(500).json({

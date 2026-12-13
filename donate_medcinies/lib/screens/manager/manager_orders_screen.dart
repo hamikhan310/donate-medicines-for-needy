@@ -161,6 +161,52 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
     }
   }
 
+  Future<void> _confirmAndAcceptOrder({
+    required int reqId,
+    required String requestedMed,
+    required bool usesSameFormulaAlt,
+    required String formula,
+    required List<dynamic> alternatives,
+  }) async {
+    if (!usesSameFormulaAlt) {
+      await _updateOrderStatus(reqId, 'approved');
+      return;
+    }
+
+    final altSummary = alternatives
+        .map((a) => '${a['medicine_name']} (${a['usable_qty']} units)')
+        .join(', ');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text('Use Same-Formula Alternative?'),
+        content: Text(
+          '$requestedMed is short in stock, but same-formula medicine${formula.isNotEmpty ? ' ($formula)' : ''} is available:\n\n$altSummary\n\nDo you want to approve this order using the same-formula medicine?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppPalette.teal,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Approve with Alternative'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _updateOrderStatus(reqId, 'approved');
+    }
+  }
+
   Future<void> _updateOrderStatus(
     int requestId,
     String status, {
@@ -202,10 +248,16 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
       if (!mounted) return;
 
       if (res.statusCode == 200 && data['success'] == true) {
+        final isRejectAction =
+            status == 'not_available' ||
+            status == 'cancel' ||
+            status == 'cancelled' ||
+            status == 'reject' ||
+            status == 'rejected';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(data['message'] ?? 'Updated!'),
-            backgroundColor: status == 'not_available'
+            backgroundColor: isRejectAction
                 ? Colors.red
                 : (status == 'transfer' || status == 'pass_order'
                       ? Colors.orange.shade800
@@ -233,6 +285,10 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
   Widget _buildOrderCard(dynamic order) {
     final int reqId = int.tryParse(order['request_id']?.toString() ?? '0') ?? 0;
     final int reqQty = int.tryParse(order['quantity']?.toString() ?? '0') ?? 0;
+    final int exactStock =
+        int.tryParse(order['exact_available_qty']?.toString() ?? '0') ?? 0;
+    final int altStock =
+        int.tryParse(order['alt_available_qty']?.toString() ?? '0') ?? 0;
     final int usableStock =
         int.tryParse(
           (order['total_stock'] ?? order['available_qty'] ?? 0).toString(),
@@ -240,6 +296,18 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
         0;
     final int nonUsableQty =
         int.tryParse(order['non_usable_qty']?.toString() ?? '0') ?? 0;
+    final String formula = (order['chemical_formula'] ?? '').toString().trim();
+    final List<dynamic> alternatives = order['alternative_medicines'] is List
+        ? List<dynamic>.from(order['alternative_medicines'])
+        : [];
+    final bool usesSameFormulaAlt =
+        (order['uses_same_formula_alt'] == true) ||
+        (exactStock < reqQty && usableStock >= reqQty && altStock > 0);
+    final int? subMedId = int.tryParse(
+      order['substitute_medicine_id']?.toString() ?? '',
+    );
+    final String? subMedName = order['substitute_medicine_name']?.toString();
+
     final String rawStatus = (order['status'] ?? 'pending')
         .toString()
         .trim()
@@ -281,6 +349,26 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
     if (selectedRiderId == null || !validRiderIds.contains(selectedRiderId)) {
       selectedRiderId = validRiderIds.isNotEmpty ? validRiderIds.first : null;
     }
+
+    final String badgeText = readyForRider
+        ? 'READY FOR RIDER'
+        : (usesSameFormulaAlt
+              ? 'SAME FORMULA ALT'
+              : (canAccept ? 'STOCK READY' : 'SHORT STOCK'));
+
+    final Color badgeBg = readyForRider
+        ? const Color(0xFFE0F2F1)
+        : (usesSameFormulaAlt
+              ? const Color(0xFFE3F2FD)
+              : (isShortStock
+                    ? const Color(0xFFFFF3E0)
+                    : const Color(0xFFEAF7F5)));
+
+    final Color badgeFg = readyForRider
+        ? AppPalette.teal
+        : (usesSameFormulaAlt
+              ? Colors.blue.shade800
+              : (isShortStock ? Colors.orange.shade900 : AppPalette.teal));
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -326,25 +414,15 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: readyForRider
-                      ? const Color(0xFFE0F2F1)
-                      : (isShortStock
-                            ? const Color(0xFFFFF3E0)
-                            : const Color(0xFFEAF7F5)),
+                  color: badgeBg,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  readyForRider
-                      ? 'READY FOR RIDER'
-                      : (canAccept ? 'STOCK READY' : 'SHORT STOCK'),
+                  badgeText,
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
-                    color: readyForRider
-                        ? AppPalette.teal
-                        : (isShortStock
-                              ? Colors.orange.shade900
-                              : AppPalette.teal),
+                    color: badgeFg,
                   ),
                 ),
               ),
@@ -364,6 +442,29 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
               color: Color(0xFF1F2226),
             ),
           ),
+          if (formula.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Formula: $formula',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: Colors.blueGrey.shade700,
+              ),
+            ),
+          ],
+          if (subMedId != null ||
+              (subMedName != null && subMedName.isNotEmpty)) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Substitute Medicine: ${subMedName ?? 'ID #$subMedId'}${subMedId != null ? ' (ID: $subMedId)' : ''}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Colors.blue.shade800,
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           Text(
             'Requested Quantity: $reqQty units',
@@ -394,6 +495,25 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                         : const Color(0xFFB45309),
                   ),
                 ),
+                if (!readyForRider && alternatives.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Exact Stock: $exactStock units • Same-Formula Alt: +$altStock units',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.blue.shade800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Available Alternatives: ${alternatives.map((a) => '${a['medicine_name']} (${a['usable_qty']})').join(', ')}',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: Colors.black87,
+                    ),
+                  ),
+                ],
                 if (!readyForRider && nonUsableQty > 0) ...[
                   const SizedBox(height: 4),
                   Text(
@@ -558,13 +678,13 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                   child: ElevatedButton(
                     onPressed: _isSubmitting
                         ? null
-                        : () => _updateOrderStatus(reqId, 'not_available'),
+                        : () => _updateOrderStatus(reqId, 'rejected'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.red,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 13),
                     ),
-                    child: const Text('Cancel'),
+                    child: const Text('Reject'),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -572,7 +692,14 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                   child: ElevatedButton(
                     onPressed: (!canAccept || _isSubmitting)
                         ? null
-                        : () => _updateOrderStatus(reqId, 'approved'),
+                        : () => _confirmAndAcceptOrder(
+                            reqId: reqId,
+                            requestedMed: (order['medicine_name'] ?? 'Medicine')
+                                .toString(),
+                            usesSameFormulaAlt: usesSameFormulaAlt,
+                            formula: formula,
+                            alternatives: alternatives,
+                          ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppPalette.teal,
                       foregroundColor: Colors.white,

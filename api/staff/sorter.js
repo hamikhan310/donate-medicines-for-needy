@@ -95,7 +95,7 @@ router.get("/staff/sorter/:email", async (req, res) => {
         }
 
         const invRes = await queryDb(
-            "SELECT i.inventory_id, i.warehouse_id, i.medicine_id, i.source_item_id, i.medicine_name, i.chemical_formula, i.quantity, i.total_meds, i.expiry_date, i.status, m.name AS med_name, m.chemical_formula AS med_formula, m.shelf_life_months FROM dbo.inventory i LEFT JOIN dbo.medicines m ON i.medicine_id = m.medicine_id ORDER BY i.inventory_id DESC"
+            "SELECT i.inventory_id, i.warehouse_id, COALESCE(i.medicine_id, m.medicine_id) AS medicine_id, i.source_item_id, i.medicine_name, i.chemical_formula, i.quantity, i.total_meds, i.expiry_date, i.status, m.name AS med_name, m.chemical_formula AS med_formula, m.shelf_life_months FROM dbo.inventory i LEFT JOIN dbo.medicines m ON i.medicine_id = m.medicine_id OR (i.medicine_id IS NULL AND LOWER(LTRIM(RTRIM(i.medicine_name))) = LOWER(LTRIM(RTRIM(m.name)))) ORDER BY i.inventory_id DESC"
         );
 
         const toSort = [];
@@ -168,7 +168,7 @@ router.post("/staff/sorter/mark-sorted", async (req, res) => {
         }
 
         const curRes = await queryDb(
-            "SELECT TOP 1 warehouse_id, medicine_id FROM dbo.inventory WHERE inventory_id = @invId",
+            "SELECT TOP 1 warehouse_id, medicine_id, medicine_name FROM dbo.inventory WHERE inventory_id = @invId",
             { invId: invId }
         );
 
@@ -177,7 +177,8 @@ router.post("/staff/sorter/mark-sorted", async (req, res) => {
         }
 
         const whId = Number(curRes.recordset[0].warehouse_id || 0);
-        const medId = Number(curRes.recordset[0].medicine_id || req.body.medicine_id || 0);
+        let medId = Number(curRes.recordset[0].medicine_id || req.body.medicine_id || 0);
+        const invMedName = String(curRes.recordset[0].medicine_name || "").trim();
 
         if (action === "rejected") {
             await queryDb(
@@ -188,22 +189,40 @@ router.post("/staff/sorter/mark-sorted", async (req, res) => {
             return res.status(200).json({ success: true, message: "Item rejected." });
         }
 
-        const finalExpiry = makeSqlDate(expiry, extDays);
-
         let medFormula = reqFormula;
-        if (medId > 0) {
-            const medRes = await queryDb(
-                "SELECT TOP 1 chemical_formula FROM dbo.medicines WHERE medicine_id = @medId",
+        let maxExtDays = 0;
+
+        const medRes = medId > 0
+            ? await queryDb(
+                "SELECT TOP 1 medicine_id, chemical_formula, shelf_life_months FROM dbo.medicines WHERE medicine_id = @medId",
                 { medId: medId }
+            )
+            : await queryDb(
+                "SELECT TOP 1 medicine_id, chemical_formula, shelf_life_months FROM dbo.medicines WHERE LOWER(LTRIM(RTRIM(name))) = LOWER(@medName)",
+                { medName: invMedName }
             );
-            if (medRes.recordset.length > 0 && medRes.recordset[0].chemical_formula) {
+
+        if (medRes.recordset.length > 0) {
+            medId = Number(medRes.recordset[0].medicine_id || medId);
+            if (medRes.recordset[0].chemical_formula) {
                 medFormula = String(medRes.recordset[0].chemical_formula).trim();
             }
+            maxExtDays = Number(medRes.recordset[0].shelf_life_months || 0) * 30;
         }
 
+        if (extDays < 0 || extDays > maxExtDays) {
+            return res.status(400).json({
+                success: false,
+                message: `Extension days (${extDays}) cannot exceed shelf life limit (${maxExtDays} days).`
+            });
+        }
+
+        const finalExpiry = makeSqlDate(expiry, extDays);
+
         await queryDb(
-            "UPDATE dbo.inventory SET status = 'sorted', quantity = @qty, expiry_date = @exp, chemical_formula = @formula WHERE inventory_id = @invId",
+            "UPDATE dbo.inventory SET status = 'sorted', medicine_id = COALESCE(@medId, medicine_id), quantity = @qty, expiry_date = @exp, chemical_formula = @formula WHERE inventory_id = @invId",
             {
+                medId: medId > 0 ? medId : null,
                 qty: qty,
                 exp: finalExpiry,
                 formula: medFormula || null,

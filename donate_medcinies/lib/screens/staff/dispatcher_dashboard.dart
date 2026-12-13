@@ -1,5 +1,3 @@
-// lib/screens/staff/dispatcher_dashboard.dart
-
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -23,8 +21,9 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
   String _staffName = 'Dispatcher';
   String _cityName = 'City';
   List<dynamic> _orders = [];
+  List<dynamic> _dispatchedOrders = [];
   List<dynamic> _sortedStock = [];
-  String _dispatchFilter = 'all'; // 'all', 'pending', 'dispatched'
+  String _dispatchFilter = 'pending'; // 'pending' or 'dispatched'
 
   @override
   void initState() {
@@ -48,6 +47,7 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
   bool _isAlreadyDispatchedOrDone(String status) {
     final s = status.trim().toLowerCase();
     return s == 'van_prepared' ||
+        s == 'rider_assigned' ||
         s == 'en_route' ||
         s == 'delivered' ||
         s.contains('dispatch') ||
@@ -57,16 +57,9 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
         s.contains('complet');
   }
 
-  int get _dispatchedCount {
-    return _orders.where((o) {
-      final st = (o['status'] ?? '').toString();
-      return _isAlreadyDispatchedOrDone(st);
-    }).length;
-  }
+  int get _dispatchedCount => _dispatchedOrders.length;
 
-  int get _toDispatchCount {
-    return (_orders.length - _dispatchedCount).clamp(0, _orders.length);
-  }
+  int get _toDispatchCount => _orders.length;
 
   int get _sortedUnitsTotal {
     int total = 0;
@@ -77,19 +70,8 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
   }
 
   List<dynamic> get _filteredOrders {
-    if (_dispatchFilter == 'pending') {
-      return _orders
-          .where(
-            (o) => !_isAlreadyDispatchedOrDone((o['status'] ?? '').toString()),
-          )
-          .toList();
-    }
     if (_dispatchFilter == 'dispatched') {
-      return _orders
-          .where(
-            (o) => _isAlreadyDispatchedOrDone((o['status'] ?? '').toString()),
-          )
-          .toList();
+      return _dispatchedOrders;
     }
     return _orders;
   }
@@ -105,10 +87,33 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         if (data['success'] == true) {
+          final rawOrders = List<dynamic>.from(data['orders'] ?? []);
+          final rawDispatched = List<dynamic>.from(
+            data['dispatched_orders'] ?? [],
+          );
+
+          final activeOrders = rawOrders
+              .where(
+                (o) =>
+                    !_isAlreadyDispatchedOrDone((o['status'] ?? '').toString()),
+              )
+              .toList();
+
+          final completedOrders = rawDispatched.isNotEmpty
+              ? rawDispatched
+              : rawOrders
+                    .where(
+                      (o) => _isAlreadyDispatchedOrDone(
+                        (o['status'] ?? '').toString(),
+                      ),
+                    )
+                    .toList();
+
           setState(() {
             _staffName = data['staff_name'] ?? _staffName;
             _cityName = data['city_name'] ?? _cityName;
-            _orders = List<dynamic>.from(data['orders'] ?? []);
+            _orders = activeOrders;
+            _dispatchedOrders = completedOrders;
             _sortedStock = List<dynamic>.from(data['sorted_stock'] ?? []);
           });
         }
@@ -209,6 +214,8 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
   }
 
   Widget _buildStatGrid() {
+    final totalOrdersCount = _toDispatchCount + _dispatchedCount;
+
     return Column(
       children: [
         Row(
@@ -216,14 +223,14 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
             Expanded(
               child: _StatCard(
                 icon: Icons.assignment_outlined,
-                count: _orders.length,
+                count: totalOrdersCount,
                 label: 'Total Orders',
                 background: AppPalette.mint,
                 textColor: AppPalette.teal,
                 onTap: () {
                   setState(() {
                     _navIndex = 0;
-                    _dispatchFilter = 'all';
+                    _dispatchFilter = 'pending';
                   });
                 },
               ),
@@ -283,12 +290,8 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
 
   Widget _buildDispatchTab() {
     final displayed = _filteredOrders;
-    final pendingOrders = _orders
-        .where(
-          (o) => !_isAlreadyDispatchedOrDone((o['status'] ?? '').toString()),
-        )
-        .toList();
-    final nextOrder = pendingOrders.isNotEmpty ? pendingOrders.first : null;
+    final nextOrder = _orders.isNotEmpty ? _orders.first : null;
+    final isViewingDispatched = _dispatchFilter == 'dispatched';
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -326,18 +329,20 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'NGO Orders To Dispatch',
-              style: TextStyle(
+            Text(
+              isViewingDispatched
+                  ? 'Dispatched NGO Orders'
+                  : 'NGO Orders To Dispatch',
+              style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
                 color: AppPalette.black,
               ),
             ),
-            if (_dispatchFilter != 'all')
+            if (isViewingDispatched)
               TextButton(
-                onPressed: () => setState(() => _dispatchFilter = 'all'),
-                child: const Text('Show All'),
+                onPressed: () => setState(() => _dispatchFilter = 'pending'),
+                child: const Text('Show To Dispatch'),
               ),
           ],
         ),
@@ -350,10 +355,12 @@ class _DispatcherDashboardState extends State<DispatcherDashboard> {
               border: Border.all(color: AppPalette.line),
               borderRadius: BorderRadius.circular(16),
             ),
-            child: const Center(
+            child: Center(
               child: Text(
-                'No NGO orders available.',
-                style: TextStyle(color: AppPalette.grey),
+                isViewingDispatched
+                    ? 'No dispatched orders yet.'
+                    : 'No NGO orders waiting to dispatch.',
+                style: const TextStyle(color: AppPalette.grey),
               ),
             ),
           )

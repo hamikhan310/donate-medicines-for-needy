@@ -14,7 +14,7 @@ router.get("/rider/dashboard", async (req, res) => {
 
     try {
         const userRes = await queryDb(
-            "SELECT TOP 1 u.user_id, u.full_name, u.email, u.phone, u.city_id, u.vehicle_type, u.vehicle_no, u.availability_slot, u.is_available, c.name AS city_name FROM dbo.users u LEFT JOIN dbo.cities c ON u.city_id = c.city_id WHERE LOWER(u.email) = @email",
+            "SELECT TOP 1 u.user_id, u.full_name, u.email, u.phone, u.city_id, u.is_available, c.name AS city_name FROM dbo.users u LEFT JOIN dbo.cities c ON u.city_id = c.city_id WHERE LOWER(u.email) = @email",
             { email: email }
         );
 
@@ -30,7 +30,7 @@ router.get("/rider/dashboard", async (req, res) => {
         const riderCity = rider.city_name || "City";
 
         const donRes = await queryDb(
-            "SELECT d.donation_id, d.medicine_name, d.quantity, d.pickup_address, d.pickup_date, d.pickup_lat, d.pickup_lng, d.notes, d.status, d.created_at, u.full_name AS donor_name, u.phone AS donor_phone, w.address AS warehouse_address, w.map_address AS warehouse_map_address, w.latitude AS warehouse_lat, w.longitude AS warehouse_lng, wc.name AS wh_city_name FROM dbo.donations d LEFT JOIN dbo.users u ON d.donor_id = u.user_id LEFT JOIN dbo.warehouses w ON d.warehouse_id = w.warehouse_id LEFT JOIN dbo.cities wc ON w.city_id = wc.city_id WHERE d.rider_id = @riderId ORDER BY d.donation_id DESC",
+            "SELECT d.donation_id, d.medicine_name, d.quantity, d.pickup_address, d.pickup_lat, d.pickup_lng, d.notes, d.status, d.created_at, u.full_name AS donor_name, u.phone AS donor_phone, w.address AS warehouse_address, w.latitude AS warehouse_lat, w.longitude AS warehouse_lng, wc.name AS wh_city_name FROM dbo.donations d LEFT JOIN dbo.users u ON d.donor_id = u.user_id LEFT JOIN dbo.warehouses w ON d.warehouse_id = w.warehouse_id LEFT JOIN dbo.cities wc ON w.city_id = wc.city_id WHERE d.rider_id = @riderId ORDER BY d.donation_id DESC",
             { riderId: riderId }
         );
 
@@ -61,7 +61,7 @@ router.get("/rider/dashboard", async (req, res) => {
         }
 
         const ordRes = await queryDb(
-            "SELECT o.order_id, o.order_code, o.ngo_name, o.ngo_email, o.medicines_summary, o.total_quantity, o.package_count, o.urgency, o.reason, o.delivery_address, o.latitude, o.longitude, o.handover_slot, o.status, o.created_at, u.phone AS ngo_phone, u.address AS ngo_address, w.address AS warehouse_address, w.map_address AS warehouse_map_address, w.latitude AS warehouse_lat, w.longitude AS warehouse_lng, wc.name AS wh_city_name FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id LEFT JOIN dbo.warehouses w ON o.warehouse_id = w.warehouse_id LEFT JOIN dbo.cities wc ON w.city_id = wc.city_id WHERE o.rider_id = @riderId ORDER BY o.order_id DESC",
+            "SELECT o.order_id, o.order_code, o.ngo_name, o.ngo_email, o.medicines_summary, o.total_quantity, o.package_count, o.urgency, o.reason, o.delivery_address, o.latitude, o.longitude, o.status, o.created_at, u.phone AS ngo_phone, u.address AS ngo_address, w.address AS warehouse_address, w.latitude AS warehouse_lat, w.longitude AS warehouse_lng, wc.name AS wh_city_name FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id LEFT JOIN dbo.warehouses w ON o.warehouse_id = w.warehouse_id LEFT JOIN dbo.cities wc ON w.city_id = wc.city_id WHERE o.rider_id = @riderId ORDER BY o.order_id DESC",
             { riderId: riderId }
         );
 
@@ -109,8 +109,7 @@ router.get("/rider/dashboard", async (req, res) => {
             const qtyNum = Number(d.quantity || 0);
             const medTitle = d.medicine_name || "Medicine Pickup";
             const itemCity = d.wh_city_name || riderCity;
-            const whAddr = d.warehouse_address || d.warehouse_map_address || `${itemCity} Warehouse`;
-            const dateStr = d.pickup_date ? String(d.pickup_date).slice(0, 10) : "Today";
+            const whAddr = d.warehouse_address || `${itemCity} Warehouse`;
             const createdStr = d.created_at ? String(d.created_at).slice(0, 10) : "";
 
             const isDonDelivered = st === "delivered" || st === "completed" || st === "sorted";
@@ -139,8 +138,6 @@ router.get("/rider/dashboard", async (req, res) => {
                 phone: d.donor_phone || "N/A",
                 address: d.pickup_address || "N/A",
                 pickup_address: d.pickup_address || "N/A",
-                pickup_date: dateStr,
-                pickup_time: dateStr,
                 created_at: createdStr,
                 pickup_lat: d.pickup_lat,
                 pickup_lng: d.pickup_lng,
@@ -190,9 +187,8 @@ router.get("/rider/dashboard", async (req, res) => {
             const qtyNum = Number(o.total_quantity || o.package_count || 0);
             const medTitle = o.medicines_summary || "NGO Delivery";
             const itemCity = o.wh_city_name || riderCity;
-            const whAddr = o.warehouse_address || o.warehouse_map_address || `${itemCity} Warehouse`;
+            const whAddr = o.warehouse_address || `${itemCity} Warehouse`;
             const destAddr = o.delivery_address || o.ngo_address || "NGO Address";
-            const slotText = o.handover_slot || "Today";
             const createdStr = o.created_at ? String(o.created_at).slice(0, 10) : "";
 
             const isOrdDelivered = st === "delivered" || st === "completed";
@@ -221,8 +217,6 @@ router.get("/rider/dashboard", async (req, res) => {
                 phone: o.ngo_phone || "N/A",
                 address: destAddr,
                 pickup_address: whAddr,
-                pickup_date: slotText,
-                pickup_time: slotText,
                 created_at: createdStr,
                 pickup_lat: o.latitude,
                 pickup_lng: o.longitude,
@@ -266,9 +260,6 @@ router.get("/rider/dashboard", async (req, res) => {
                 email: rider.email,
                 phone: rider.phone,
                 city: riderCity,
-                vehicle_type: rider.vehicle_type || "Motorbike",
-                vehicle_no: rider.vehicle_no || "",
-                availability_slot: rider.availability_slot || "Morning",
                 is_available: rider.is_available ? true : false
             },
             stats: {

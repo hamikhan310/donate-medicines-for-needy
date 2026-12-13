@@ -93,7 +93,6 @@ async function handleManagerRequestAction(req, res) {
     const userId = Number(req.body.user_id);
     const action = String(req.body.action || req.body.status || "").trim().toLowerCase();
     const warehouseAddress = String(req.body.warehouse_address || req.body.address || "").trim();
-    const mapAddress = String(req.body.map_address || "").trim();
     const latitude =
         req.body.latitude !== undefined && req.body.latitude !== null && req.body.latitude !== ""
             ? Number(req.body.latitude)
@@ -171,11 +170,10 @@ async function handleManagerRequestAction(req, res) {
 
             if (whRes.recordset.length > 0) {
                 await queryDb(
-                    "UPDATE dbo.warehouses SET manager_id = @uid, address = COALESCE(@addr, address), map_address = COALESCE(@mapAddr, map_address), latitude = COALESCE(@lat, latitude), longitude = COALESCE(@lng, longitude) WHERE warehouse_id = @whId",
+                    "UPDATE dbo.warehouses SET manager_id = @uid, address = COALESCE(@addr, address), latitude = COALESCE(@lat, latitude), longitude = COALESCE(@lng, longitude) WHERE warehouse_id = @whId",
                     {
                         uid: userId,
                         addr: finalAddr,
-                        mapAddr: mapAddress || null,
                         lat: finalLat,
                         lng: finalLng,
                         whId: Number(whRes.recordset[0].warehouse_id)
@@ -183,12 +181,11 @@ async function handleManagerRequestAction(req, res) {
                 );
             } else {
                 await queryDb(
-                    "INSERT INTO dbo.warehouses (city_id, manager_id, address, map_address, latitude, longitude) VALUES (@cityId, @uid, @addr, @mapAddr, @lat, @lng)",
+                    "INSERT INTO dbo.warehouses (city_id, manager_id, address, latitude, longitude) VALUES (@cityId, @uid, @addr, @lat, @lng)",
                     {
                         cityId: cityId,
                         uid: userId,
                         addr: finalAddr,
-                        mapAddr: mapAddress || null,
                         lat: finalLat,
                         lng: finalLng
                     }

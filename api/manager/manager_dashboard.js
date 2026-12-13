@@ -202,7 +202,7 @@ router.get("/manager/dashboard/:email", async (req, res) => {
         const staffRoleIds = [];
         for (let i = 0; i < roles.length; i++) {
             const rn = String(roles[i].role_name || "").trim().toLowerCase();
-            if (rn === "rider" || rn === "dispatcher") {
+            if (rn === "rider" || rn === "dispatcher" || rn === "sorter") {
                 staffRoleIds.push(Number(roles[i].role_id));
             }
         }

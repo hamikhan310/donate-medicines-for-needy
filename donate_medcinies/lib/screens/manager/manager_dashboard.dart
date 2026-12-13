@@ -239,6 +239,45 @@ class _ManagerDashboardState extends State<ManagerDashboard> {
                     );
                   },
                 ),
+                const SizedBox(height: 12),
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  tileColor: const Color(0xFFF3EEFF),
+                  leading: const Icon(
+                    Icons.inventory_rounded,
+                    color: Color(0xFF7C3AED),
+                    size: 28,
+                  ),
+                  title: const Text(
+                    'Sorters',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                      color: Color(0xFF1F2226),
+                    ),
+                  ),
+                  subtitle: const Text('View active sorters'),
+                  trailing: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: Color(0xFF7C3AED),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _openScreen(
+                      const ManagerStaffScreen(
+                        roleName: 'sorter',
+                        title: 'Sorters',
+                        roleIcon: Icons.inventory_rounded,
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),

@@ -8,7 +8,7 @@ router.get("/supervisor/warehouse-managers", async (req, res) => {
             "SELECT city_id, name, province_name FROM dbo.cities ORDER BY name ASC"
         );
         const whRes = await queryDb(
-            "SELECT warehouse_id, city_id, manager_id, address, map_address, latitude, longitude FROM dbo.warehouses"
+            "SELECT warehouse_id, city_id, manager_id, address, latitude, longitude FROM dbo.warehouses"
         );
         const usersRes = await queryDb(
             "SELECT user_id, full_name, email, phone, city_id, role_id, approval_status, is_active FROM dbo.users"

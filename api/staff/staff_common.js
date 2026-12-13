@@ -31,7 +31,7 @@ async function handleStaffProfile(req, res) {
         const cityName = u.city_name || "N/A";
 
         const whRes = await queryDb(
-            "SELECT TOP 1 warehouse_id, address, map_address, latitude, longitude FROM dbo.warehouses WHERE city_id = @cityId ORDER BY warehouse_id ASC",
+            "SELECT TOP 1 warehouse_id, address, latitude, longitude FROM dbo.warehouses WHERE city_id = @cityId ORDER BY warehouse_id ASC",
             { cityId: cityId }
         );
 
@@ -64,7 +64,6 @@ async function handleStaffProfile(req, res) {
             ? (cityName !== "N/A" ? `${cityName} Warehouse` : `Warehouse #${whId}`)
             : "N/A";
         const warehouseAddress = (wh && wh.address) ? String(wh.address).trim() : "N/A";
-        const warehouseMapAddress = (wh && wh.map_address) ? String(wh.map_address).trim() : "";
         const warehouseCoordinates = (
             wh &&
             wh.latitude !== null &&
@@ -89,7 +88,6 @@ async function handleStaffProfile(req, res) {
             stat_value: totalSorted + " units",
             warehouse_name: warehouseName,
             warehouse_address: warehouseAddress,
-            warehouse_map_address: warehouseMapAddress,
             warehouse_coordinates: warehouseCoordinates
         });
     } catch (err) {

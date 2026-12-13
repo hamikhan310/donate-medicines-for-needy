@@ -44,9 +44,6 @@ router.get("/ngo-profile", async (req, res) => {
         const userAddr = String(u.address || "").trim();
         const recentDeliveryAddr = String(latestOrder.delivery_address || "").trim();
         const ngoAddress = userAddr || recentDeliveryAddr || "N/A";
-        const ngoMapAddress = userAddr && recentDeliveryAddr && userAddr !== recentDeliveryAddr
-            ? recentDeliveryAddr
-            : "";
 
         const lat = u.latitude ?? latestOrder.latitude;
         const lng = u.longitude ?? latestOrder.longitude;
@@ -67,7 +64,6 @@ router.get("/ngo-profile", async (req, res) => {
             stat_label: "Total Orders",
             stat_value: `${oRes.recordset[0]?.cnt || 0} orders`,
             ngo_address: ngoAddress,
-            ngo_map_address: ngoMapAddress,
             ngo_coordinates: ngoCoordinates
         });
     } catch (err) {

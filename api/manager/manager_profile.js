@@ -20,7 +20,7 @@ router.get("/manager-profile", async (req, res) => {
 
         const u = userRes.recordset[0];
         const wRes = await queryDb(
-            "SELECT TOP 1 warehouse_id, address, map_address, latitude, longitude FROM dbo.warehouses WHERE manager_id = @uid OR city_id = @cid ORDER BY warehouse_id ASC",
+            "SELECT TOP 1 warehouse_id, address, latitude, longitude FROM dbo.warehouses WHERE manager_id = @uid OR city_id = @cid ORDER BY warehouse_id ASC",
             { uid: Number(u.user_id), cid: Number(u.city_id || 0) }
         );
 
@@ -60,7 +60,6 @@ router.get("/manager-profile", async (req, res) => {
             stat_value: `${invRes.recordset[0]?.stock || 0} units`,
             warehouse_id: whId || null,
             warehouse_address: wh.address || "Not assigned",
-            warehouse_map_address: wh.map_address || "",
             warehouse_coordinates: coordsText,
             warehouse_lat: lat,
             warehouse_lng: lng

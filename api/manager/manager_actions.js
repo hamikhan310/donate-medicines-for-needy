@@ -49,20 +49,31 @@ function getDistanceKm(lat1, lon1, lat2, lon2) {
     return r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function cleanMedName(name) {
+    return String(name || "").replace(/\(.*?\)/g, "").trim().toLowerCase();
+}
+
 function isMedMatch(invName, reqSummary) {
-    const invClean = String(invName || "").replace(/\(.*?\)/g, "").trim().toLowerCase();
+    const invClean = cleanMedName(invName);
     if (!invClean) {
         return false;
     }
 
     const parts = String(reqSummary || "").split(",");
     for (let i = 0; i < parts.length; i++) {
-        const reqClean = parts[i].replace(/\(.*?\)/g, "").trim().toLowerCase();
+        const reqClean = cleanMedName(parts[i]);
         if (reqClean && (invClean.includes(reqClean) || reqClean.includes(invClean))) {
             return true;
         }
     }
     return false;
+}
+
+function normalizeFormula(formula) {
+    return String(formula || "")
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim();
 }
 
 function getDaysUntilExpiry(expiryDate) {
@@ -90,10 +101,44 @@ function getDaysUntilExpiry(expiryDate) {
     return Math.floor(diffMs / (1000 * 60 * 60 * 24));
 }
 
-function analyzeStock(invRows, whIds, medicineName) {
-    let usableQty = 0;
+function resolveTargetFormulas(invRows, medRows, medicineName, requestedMedId) {
+    const formulas = new Set();
+
+    if (requestedMedId && Number(requestedMedId) > 0 && Array.isArray(medRows)) {
+        for (let i = 0; i < medRows.length; i++) {
+            const m = medRows[i];
+            if (Number(m.medicine_id || 0) === Number(requestedMedId)) {
+                const normF = normalizeFormula(m.chemical_formula);
+                if (normF) formulas.add(normF);
+            }
+        }
+    }
+
+    for (let i = 0; i < (invRows || []).length; i++) {
+        const row = invRows[i];
+        const sameId =
+            requestedMedId &&
+            Number(requestedMedId) > 0 &&
+            Number(row.medicine_id || 0) === Number(requestedMedId);
+        if (sameId || isMedMatch(row.medicine_name, medicineName)) {
+            const normF = normalizeFormula(row.chemical_formula);
+            if (normF) {
+                formulas.add(normF);
+            }
+        }
+    }
+    return formulas;
+}
+
+function analyzeStock(invRows, whIds, medicineName, medRows = [], requestedMedId = null) {
+    let exactUsableQty = 0;
+    let altUsableQty = 0;
     let nonUsableQty = 0;
     let nonUsableBatches = 0;
+
+    const targetFormulas = resolveTargetFormulas(invRows, medRows, medicineName, requestedMedId);
+    const altMap = {};
+    let displayFormula = "";
 
     for (let i = 0; i < (invRows || []).length; i++) {
         const row = invRows[i];
@@ -108,21 +153,63 @@ function analyzeStock(invRows, whIds, medicineName) {
             continue;
         }
 
-        if (!isMedMatch(row.medicine_name, medicineName)) {
+        const rowMedId = Number(row.medicine_id || 0);
+        const exactMatch =
+            (requestedMedId && Number(requestedMedId) > 0 && rowMedId === Number(requestedMedId)) ||
+            isMedMatch(row.medicine_name, medicineName);
+
+        const rowNormFormula = normalizeFormula(row.chemical_formula);
+        const sameFormulaMatch =
+            !exactMatch &&
+            rowNormFormula.length > 0 &&
+            targetFormulas.has(rowNormFormula);
+
+        if (!exactMatch && !sameFormulaMatch) {
             continue;
         }
 
         const daysLeft = getDaysUntilExpiry(row.expiry_date);
         if (daysLeft !== null && daysLeft < 3) {
-            nonUsableQty += qty;
-            nonUsableBatches += 1;
-        } else {
-            usableQty += qty;
+            if (exactMatch) {
+                nonUsableQty += qty;
+                nonUsableBatches += 1;
+            }
+            continue;
+        }
+
+        if (exactMatch) {
+            exactUsableQty += qty;
+            if (!displayFormula && row.chemical_formula) {
+                displayFormula = String(row.chemical_formula).trim();
+            }
+        } else if (sameFormulaMatch) {
+            altUsableQty += qty;
+            if (!displayFormula && row.chemical_formula) {
+                displayFormula = String(row.chemical_formula).trim();
+            }
+            const altName = String(row.medicine_name || "Alternative").trim();
+            const mapKey = rowMedId > 0 ? `id_${rowMedId}` : `name_${altName.toLowerCase()}`;
+            if (!altMap[mapKey]) {
+                altMap[mapKey] = {
+                    medicine_id: rowMedId > 0 ? rowMedId : null,
+                    medicine_name: altName,
+                    chemical_formula: String(row.chemical_formula || "").trim(),
+                    usable_qty: 0
+                };
+            }
+            altMap[mapKey].usable_qty += qty;
         }
     }
 
+    const alternatives = Object.values(altMap).sort((a, b) => b.usable_qty - a.usable_qty);
+    const combinedUsableQty = exactUsableQty + altUsableQty;
+
     return {
-        usable_qty: usableQty,
+        exact_usable_qty: exactUsableQty,
+        alt_usable_qty: altUsableQty,
+        usable_qty: combinedUsableQty,
+        chemical_formula: displayFormula,
+        alternatives: alternatives,
         non_usable_qty: nonUsableQty,
         non_usable_batches: nonUsableBatches
     };
@@ -152,7 +239,7 @@ async function findNearestNextWarehouse(orderId, currentWhId, currentCity, origi
         "SELECT w.warehouse_id, w.city_id, w.manager_id, w.latitude AS wh_lat, w.longitude AS wh_lng, c.name AS city_name, u.latitude AS mgr_lat, u.longitude AS mgr_lng FROM dbo.warehouses w LEFT JOIN dbo.cities c ON w.city_id = c.city_id LEFT JOIN dbo.users u ON w.manager_id = u.user_id"
     );
     const invRes = await queryDb(
-        "SELECT warehouse_id, medicine_name, quantity, expiry_date, status FROM dbo.inventory"
+        "SELECT warehouse_id, medicine_id, medicine_name, chemical_formula, quantity, expiry_date, status FROM dbo.inventory"
     );
 
     const excludedIds = await getExcludedWarehouseIds(orderId, currentWhId);
@@ -181,6 +268,8 @@ async function findNearestNextWarehouse(orderId, currentWhId, currentCity, origi
             city_id: Number(w.city_id || 0),
             city_name: w.city_name || "Warehouse #" + wid,
             avail: avail,
+            exact_avail: stockInfo.exact_usable_qty,
+            alt_avail: stockInfo.alt_usable_qty,
             has_enough_stock: avail >= reqQty,
             non_usable_qty: stockInfo.non_usable_qty,
             dist: dist
@@ -304,12 +393,18 @@ async function handleGetManagerOrders(req, res) {
         const onlyPending = String(req.query.only_pending || "").trim().toLowerCase() === "true";
 
         const ordRes = await queryDb("SELECT * FROM dbo.ngo_orders ORDER BY order_id ASC");
+        const itemsRes = await queryDb(
+            "SELECT id, order_id, medicine_id, substitute_medicine_id, quantity_given FROM dbo.ngo_order_items"
+        );
         const usersRes = await queryDb("SELECT user_id, full_name, email, phone, city_id, latitude, longitude FROM dbo.users");
-        const invRes = await queryDb("SELECT warehouse_id, medicine_name, quantity, expiry_date, status FROM dbo.inventory");
+        const invRes = await queryDb("SELECT warehouse_id, medicine_id, medicine_name, chemical_formula, quantity, expiry_date, status FROM dbo.inventory");
+        const medRes = await queryDb("SELECT medicine_id, name, chemical_formula FROM dbo.medicines");
 
         const orders = ordRes.recordset || [];
+        const orderItems = itemsRes.recordset || [];
         const users = usersRes.recordset || [];
         const invRows = invRes.recordset || [];
+        const medRows = medRes.recordset || [];
         const mappedOrders = [];
 
         for (let i = 0; i < orders.length; i++) {
@@ -362,12 +457,49 @@ async function handleGetManagerOrders(req, res) {
                 }
             }
 
+            const matchingItem = orderItems.find(
+                (it) => Number(it.order_id) === Number(o.order_id)
+            );
+            const requestedMedId =
+                matchingItem && matchingItem.medicine_id
+                    ? Number(matchingItem.medicine_id)
+                    : null;
+            const substituteMedId =
+                matchingItem && matchingItem.substitute_medicine_id
+                    ? Number(matchingItem.substitute_medicine_id)
+                    : null;
+            const quantityGiven =
+                matchingItem && matchingItem.quantity_given !== null && matchingItem.quantity_given !== undefined
+                    ? Number(matchingItem.quantity_given)
+                    : 0;
+
+            let substituteMedicineName = null;
+            if (substituteMedId) {
+                const subMed = medRows.find(
+                    (m) => Number(m.medicine_id || 0) === substituteMedId
+                );
+                if (subMed) {
+                    substituteMedicineName = subMed.name || `Medicine #${substituteMedId}`;
+                } else {
+                    const subInv = invRows.find(
+                        (r) => Number(r.medicine_id || 0) === substituteMedId
+                    );
+                    substituteMedicineName = subInv ? subInv.medicine_name : `Medicine #${substituteMedId}`;
+                }
+            }
+
             const medSummary = o.medicines_summary || "Medicine Request";
             const reqQty = Number(o.total_quantity || o.package_count || 0);
             const currentWhIds = o.warehouse_id ? [Number(o.warehouse_id)] : ctx.warehouse_ids;
-            const stockInfo = analyzeStock(invRows, currentWhIds, medSummary);
+            const stockInfo = analyzeStock(invRows, currentWhIds, medSummary, medRows, requestedMedId);
+
+            const exactQty = stockInfo.exact_usable_qty;
+            const altQty = stockInfo.alt_usable_qty;
             const availQty = stockInfo.usable_qty;
+            const hasExactStock = exactQty >= reqQty;
             const hasSufficientStock = availQty >= reqQty;
+            const usesSameFormulaAlt =
+                Boolean(substituteMedId) || (!hasExactStock && hasSufficientStock && altQty > 0);
 
             const returnedByDispatcher =
                 normStatus === "pending" &&
@@ -396,10 +528,19 @@ async function handleGetManagerOrders(req, res) {
                 ngo_phone: ngoUser ? ngoUser.phone : "",
                 rider_id: o.rider_id || null,
                 rider_name: rider ? rider.full_name : (o.rider_name || null),
+                medicine_id: requestedMedId,
+                substitute_medicine_id: substituteMedId,
+                substitute_medicine_name: substituteMedicineName,
+                quantity_given: quantityGiven,
                 medicine_name: medSummary,
+                chemical_formula: stockInfo.chemical_formula,
                 quantity: reqQty,
+                exact_available_qty: exactQty,
+                alt_available_qty: altQty,
                 available_qty: availQty,
                 total_stock: availQty,
+                uses_same_formula_alt: usesSameFormulaAlt,
+                alternative_medicines: stockInfo.alternatives,
                 non_usable_qty: stockInfo.non_usable_qty,
                 non_usable_batches: stockInfo.non_usable_batches,
                 can_accept: hasSufficientStock,
@@ -453,16 +594,22 @@ router.post("/manager/order-action", async (req, res) => {
 
         const ord = ordRes.recordset[0];
 
-        if (norm === "not_available" || norm === "cancel" || norm === "cancelled") {
-            const updatedReason = `${ord.reason || ""} [Not Available - Low Stock]`.trim();
+        if (
+            norm === "not_available" ||
+            norm === "cancel" ||
+            norm === "cancelled" ||
+            norm === "reject" ||
+            norm === "rejected"
+        ) {
+            const updatedReason = `${ord.reason || ""} [Rejected by Manager]`.trim();
             await queryDb(
-                "UPDATE dbo.ngo_orders SET status = 'cancelled', reason = @reason WHERE order_id = @orderId",
+                "UPDATE dbo.ngo_orders SET status = 'rejected', reason = @reason WHERE order_id = @orderId",
                 { reason: updatedReason, orderId: requestId }
             );
             return res.json({
                 success: true,
-                status: "cancelled",
-                message: "Medicine marked as not available and NGO order cancelled."
+                status: "rejected",
+                message: "NGO order rejected."
             });
         }
 
@@ -519,16 +666,16 @@ router.post("/manager/order-action", async (req, res) => {
             }
 
             if (!nextWh) {
-                const updatedReason = `${ord.reason || ""} [Not Available - No Remaining Warehouses]`.trim();
+                const updatedReason = `${ord.reason || ""} [Rejected - No Remaining Warehouses]`.trim();
                 await queryDb(
-                    "UPDATE dbo.ngo_orders SET status = 'cancelled', reason = @reason WHERE order_id = @orderId",
+                    "UPDATE dbo.ngo_orders SET status = 'rejected', reason = @reason WHERE order_id = @orderId",
                     { reason: updatedReason, orderId: requestId }
                 );
                 return res.json({
                     success: true,
-                    status: "cancelled",
+                    status: "rejected",
                     not_available: true,
-                    message: "No other unvisited warehouses remain. Order cancelled."
+                    message: "No other unvisited warehouses remain. Order rejected."
                 });
             }
 
@@ -621,12 +768,25 @@ router.post("/manager/order-action", async (req, res) => {
 
         if (norm === "approved" || norm === "stock_verified") {
             const invRes = await queryDb(
-                "SELECT warehouse_id, medicine_name, quantity, expiry_date, status FROM dbo.inventory"
+                "SELECT warehouse_id, medicine_id, medicine_name, chemical_formula, quantity, expiry_date, status FROM dbo.inventory"
             );
+            const itemsRes = await queryDb(
+                "SELECT id, order_id, medicine_id, quantity_requested FROM dbo.ngo_order_items WHERE order_id = @orderId",
+                { orderId: requestId }
+            );
+            const medRes = await queryDb(
+                "SELECT medicine_id, name, chemical_formula FROM dbo.medicines"
+            );
+
             const invRows = invRes.recordset || [];
-            const reqQty = Number(ord.total_quantity || ord.package_count || 0);
+            const orderItemRows = itemsRes.recordset || [];
+            const medRows = medRes.recordset || [];
+            const firstItem = orderItemRows.length > 0 ? orderItemRows[0] : null;
+            const requestedMedId = firstItem && firstItem.medicine_id ? Number(firstItem.medicine_id) : null;
+
+            const reqQty = Number(ord.total_quantity || ord.package_count || (firstItem ? firstItem.quantity_requested : 0) || 0);
             const targetWhIds = ord.warehouse_id ? [Number(ord.warehouse_id)] : [];
-            const stockInfo = analyzeStock(invRows, targetWhIds, ord.medicines_summary || "");
+            const stockInfo = analyzeStock(invRows, targetWhIds, ord.medicines_summary || "", medRows, requestedMedId);
             const availQty = stockInfo.usable_qty;
 
             if (reqQty > 0 && availQty < reqQty) {
@@ -635,19 +795,72 @@ router.post("/manager/order-action", async (req, res) => {
                     : "";
                 return res.status(400).json({
                     success: false,
-                    message: `Insufficient usable stock in warehouse (Usable: ${availQty}, Required: ${reqQty})${nonUsableNote}. Cannot accept order.`
+                    message: `Insufficient usable stock in warehouse (Exact: ${stockInfo.exact_usable_qty}, Same-Formula Alt: ${stockInfo.alt_usable_qty}, Required: ${reqQty})${nonUsableNote}. Cannot accept order.`
                 });
             }
 
+            let updatedSummary = ord.medicines_summary || "Medicine Request";
+            let updatedReason = ord.reason || "";
+            let responseMessage = "NGO Order approved and sent to dispatcher!";
+            let substituteMedId = null;
+            const qtyGiven = reqQty > 0 ? Math.min(reqQty, availQty) : availQty;
+
+            if (stockInfo.exact_usable_qty < reqQty && stockInfo.alternatives.length > 0) {
+                const primaryAlt = stockInfo.alternatives[0];
+                substituteMedId = primaryAlt.medicine_id || null;
+
+                if (!substituteMedId && medRows.length > 0) {
+                    const matchedMed = medRows.find(
+                        (m) => cleanMedName(m.name) === cleanMedName(primaryAlt.medicine_name)
+                    );
+                    if (matchedMed) {
+                        substituteMedId = Number(matchedMed.medicine_id || 0) || null;
+                    }
+                }
+
+                const altNames = stockInfo.alternatives
+                    .map((a) => `${a.medicine_name} (${a.usable_qty} avail)`)
+                    .join(", ");
+                const formulaTag = stockInfo.chemical_formula
+                    ? ` [Same Formula: ${stockInfo.chemical_formula}]`
+                    : " [Same Formula]";
+
+                if (!updatedSummary.toLowerCase().includes("same formula")) {
+                    updatedSummary = `${updatedSummary} + Same-Formula Alt: ${stockInfo.alternatives.map((a) => a.medicine_name).join(", ")}${formulaTag}`;
+                }
+                updatedReason = `${updatedReason} [Substituted with same-formula medicine: ${altNames}]`.trim();
+                responseMessage = `Order approved using same-formula alternative (${altNames})!`;
+            }
+
+            if (firstItem) {
+                await queryDb(
+                    `UPDATE dbo.ngo_order_items
+                     SET substitute_medicine_id = @subMedId,
+                         quantity_given = @qtyGiven
+                     WHERE id = @itemId`,
+                    {
+                        subMedId: substituteMedId,
+                        qtyGiven: qtyGiven,
+                        itemId: Number(firstItem.id)
+                    }
+                );
+            }
+
             await queryDb(
-                "UPDATE dbo.ngo_orders SET status = 'stock_verified', dispatcher_id = NULL WHERE order_id = @orderId",
-                { orderId: requestId }
+                "UPDATE dbo.ngo_orders SET status = 'stock_verified', medicines_summary = @medSummary, reason = @reason, dispatcher_id = NULL WHERE order_id = @orderId",
+                {
+                    medSummary: updatedSummary,
+                    reason: updatedReason,
+                    orderId: requestId
+                }
             );
 
             return res.json({
                 success: true,
                 status: "stock_verified",
-                message: "NGO Order approved and sent to dispatcher!"
+                substitute_medicine_id: substituteMedId,
+                quantity_given: qtyGiven,
+                message: responseMessage
             });
         }
 

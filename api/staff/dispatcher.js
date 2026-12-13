@@ -29,10 +29,13 @@ function isMedMatch(invName, orderSummary) {
     return a.includes(b) || b.includes(a);
 }
 
-function sumSortedStock(invRows, medicineName) {
+function sumSortedStock(invRows, medicineName, whId = 0) {
     let total = 0;
     for (let i = 0; i < (invRows || []).length; i++) {
         const row = invRows[i];
+        if (whId > 0 && Number(row.warehouse_id || 0) !== Number(whId)) {
+            continue;
+        }
         const st = String(row.status || "").trim().toLowerCase();
         const qty = Number(row.quantity || 0);
         if (st === "sorted" && qty > 0 && isMedMatch(row.medicine_name, medicineName)) {
@@ -40,6 +43,21 @@ function sumSortedStock(invRows, medicineName) {
         }
     }
     return total;
+}
+
+function isDispatchedStatus(status) {
+    const s = String(status || "").trim().toLowerCase();
+    return (
+        s === "van_prepared" ||
+        s === "rider_assigned" ||
+        s === "en_route" ||
+        s === "delivered" ||
+        s.includes("dispatch") ||
+        s.includes("transit") ||
+        s.includes("deliver") ||
+        s.includes("collect") ||
+        s.includes("complet")
+    );
 }
 
 router.get("/staff/dispatcher/:email", async (req, res) => {
@@ -79,12 +97,13 @@ router.get("/staff/dispatcher/:email", async (req, res) => {
         const allOrders = ordRes.recordset || [];
         const allInv = invRes.recordset || [];
 
-        const ordersList = [];
+        const toDispatchList = [];
+        const dispatchedList = [];
         const sortedStockList = [];
 
         for (let i = 0; i < allInv.length; i++) {
             const inv = allInv[i];
-            if (whId > 0 && inv.warehouse_id && Number(inv.warehouse_id) !== whId) {
+            if (whId > 0 && Number(inv.warehouse_id || 0) !== whId) {
                 continue;
             }
 
@@ -105,18 +124,21 @@ router.get("/staff/dispatcher/:email", async (req, res) => {
 
         for (let i = 0; i < allOrders.length; i++) {
             const o = allOrders[i];
-            const st = String(o.status || "pending").trim().toLowerCase();
+            if (whId > 0 && Number(o.warehouse_id || 0) !== whId) {
+                continue;
+            }
 
-            if (st === "pending" || st === "rejected") {
+            const st = String(o.status || "pending").trim().toLowerCase();
+            if (st === "pending" || st === "rejected" || st === "cancelled") {
                 continue;
             }
 
             const medSummary = o.medicines_summary || "Medicine Request";
             const reqQty = Number(o.total_quantity || o.package_count || 0);
-            const availQty = sumSortedStock(allInv, medSummary);
+            const availQty = sumSortedStock(allInv, medSummary, whId);
             const isShort = reqQty > 0 && availQty < reqQty;
 
-            ordersList.push({
+            const entry = {
                 request_id: o.order_id,
                 order_id: o.order_id,
                 order_code: o.order_code || "#NGO-" + o.order_id,
@@ -128,14 +150,21 @@ router.get("/staff/dispatcher/:email", async (req, res) => {
                 rider_id: o.rider_id || null,
                 rider_name: o.rider_name || "",
                 status: o.status || "stock_verified"
-            });
+            };
+
+            if (isDispatchedStatus(st)) {
+                dispatchedList.push(entry);
+            } else {
+                toDispatchList.push(entry);
+            }
         }
 
         return res.status(200).json({
             success: true,
             staff_name: staffName,
             city_name: cityName,
-            orders: ordersList,
+            orders: toDispatchList,
+            dispatched_orders: dispatchedList,
             sorted_stock: sortedStockList
         });
     } catch (err) {
@@ -186,13 +215,22 @@ router.post("/staff/dispatcher/dispatch-order", async (req, res) => {
         }
 
         const ord = ordRes.recordset[0];
+        const currentStatus = String(ord.status || "").trim().toLowerCase();
+        if (isDispatchedStatus(currentStatus)) {
+            return res.status(400).json({
+                success: false,
+                message: "This order has already been dispatched by another dispatcher."
+            });
+        }
+
+        const orderWhId = Number(ord.warehouse_id || 0);
         const reqQty = Number(ord.total_quantity || ord.package_count || 0);
 
         const invRes = await queryDb(
             "SELECT * FROM dbo.inventory ORDER BY expiry_date ASC, inventory_id ASC"
         );
         const invRows = invRes.recordset || [];
-        const availQty = sumSortedStock(invRows, ord.medicines_summary);
+        const availQty = sumSortedStock(invRows, ord.medicines_summary, orderWhId);
 
         if (forceShort || (reqQty > 0 && availQty < reqQty)) {
             await queryDb(
@@ -217,6 +255,10 @@ router.post("/staff/dispatcher/dispatch-order", async (req, res) => {
                 break;
             }
             const inv = invRows[i];
+            if (orderWhId > 0 && Number(inv.warehouse_id || 0) !== orderWhId) {
+                continue;
+            }
+
             const st = String(inv.status || "").trim().toLowerCase();
             const curQty = Number(inv.quantity || 0);
 

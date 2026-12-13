@@ -28,7 +28,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String statValue = '0 medicines';
   String role = 'Donor';
   String donorAddress = 'N/A';
-  String donorMapAddress = '';
   String donorCoordinates = 'N/A';
 
   @override
@@ -63,7 +62,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     .toString();
             role = (data['role'] ?? 'Donor').toString();
             donorAddress = (data['donor_address'] ?? 'N/A').toString();
-            donorMapAddress = (data['donor_map_address'] ?? '').toString();
             donorCoordinates = (data['donor_coordinates'] ?? 'N/A').toString();
             isLoading = false;
           });
@@ -266,13 +264,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       label: 'Address',
                                       value: donorAddress,
                                     ),
-                                    if (donorMapAddress.isNotEmpty) ...[
-                                      const Divider(),
-                                      _DetailRow(
-                                        label: 'Map Address',
-                                        value: donorMapAddress,
-                                      ),
-                                    ],
                                     const Divider(),
                                     _DetailRow(
                                       label: 'Coordinates',

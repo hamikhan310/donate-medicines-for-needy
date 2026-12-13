@@ -1,4 +1,5 @@
-import 'dart:async';
+// lib/screens/auth/update_profile_screen.dart
+
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +22,7 @@ class UpdateProfileScreen extends StatefulWidget {
 class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   final String baseUrl = ApiConfig.baseUrl;
 
+  final RegExp _nameRegex = RegExp(r'^[a-zA-Z]+(?:\s+[a-zA-Z]+)*$');
   final RegExp _gmailRegex = RegExp(r'^[a-zA-Z0-9._]+@gmail\.com$');
   final RegExp _phoneRegex = RegExp(r'^03\d{9}$');
 
@@ -48,19 +50,12 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   String? pickedCity;
   String? pickedProvince;
 
-  String vehicleType = 'Motorbike';
-  String availabilitySlot = 'Morning';
   bool isAvailable = true;
 
   final nameCtrl = TextEditingController();
   final emailCtrl = TextEditingController();
   final phoneCtrl = TextEditingController();
   final passwordCtrl = TextEditingController();
-  final ngoRegCtrl = TextEditingController();
-  final vehicleNoCtrl = TextEditingController();
-
-  final List<String> vehicleTypes = ['Motorbike', 'Car', 'Van'];
-  final List<String> slots = ['Morning', 'Afternoon', 'Evening', 'Full Day'];
 
   List<String> provinces = [];
   Map<String, List<String>> citiesByProvince = {};
@@ -87,9 +82,14 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     emailCtrl.dispose();
     phoneCtrl.dispose();
     passwordCtrl.dispose();
-    ngoRegCtrl.dispose();
-    vehicleNoCtrl.dispose();
     super.dispose();
+  }
+
+  void _showSnack(String message, {Color? background}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(backgroundColor: background, content: Text(message)),
+    );
   }
 
   void clearLocation() {
@@ -133,7 +133,10 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
 
   Future<void> loadLocations() async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/api/locations'));
+      final res = await http
+          .get(Uri.parse('$baseUrl/api/locations'))
+          .timeout(const Duration(seconds: 15));
+      if (!mounted) return;
       final data = jsonDecode(res.body);
 
       if (res.statusCode == 200 && data['success'] == true) {
@@ -147,38 +150,36 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
           map[key] = List<String>.from(value ?? []);
         });
 
-        if (mounted) {
-          setState(() {
-            provinces = provs;
-            citiesByProvince = map;
+        setState(() {
+          provinces = provs;
+          citiesByProvince = map;
 
-            if (province.isEmpty && provs.isNotEmpty) {
-              province = provs.first;
-            }
+          if (province.isEmpty && provs.isNotEmpty) {
+            province = provs.first;
+          }
 
-            final list = citiesByProvince[province] ?? [];
-            if ((city.isEmpty || !list.contains(city)) && list.isNotEmpty) {
-              city = list.first;
-            }
-          });
-        }
+          final list = citiesByProvince[province] ?? [];
+          if ((city.isEmpty || !list.contains(city)) && list.isNotEmpty) {
+            city = list.first;
+          }
+        });
+      } else {
+        _showSnack('Could not load provinces and cities. Please try again.');
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Location load error: $e')));
-      }
+      _showSnack('Location load error: $e');
     }
   }
 
   Future<void> loadProfile(String email) async {
     try {
-      final res = await http.get(
-        Uri.parse(
-          '$baseUrl/api/profile/details?email=${Uri.encodeComponent(email)}',
-        ),
-      );
+      final res = await http
+          .get(
+            Uri.parse(
+              '$baseUrl/api/profile/details?email=${Uri.encodeComponent(email)}',
+            ),
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (mounted && res.statusCode == 200 && res.body.trim().startsWith('{')) {
         final data = jsonDecode(res.body);
@@ -209,16 +210,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
             nameCtrl.clear();
             emailCtrl.text = (u['email'] ?? email).toString();
             phoneCtrl.clear();
-            ngoRegCtrl.text = (u['ngo_registration_no'] ?? '').toString();
 
-            final vType = (u['vehicle_type'] ?? 'Motorbike').toString().trim();
-            vehicleType = vehicleTypes.contains(vType) ? vType : 'Motorbike';
-            vehicleNoCtrl.text = (u['vehicle_no'] ?? '').toString();
-
-            final slot = (u['availability_slot'] ?? 'Morning')
-                .toString()
-                .trim();
-            availabilitySlot = slots.contains(slot) ? slot : 'Morning';
             isAvailable = u['is_available'] == true;
 
             if (loadedProv.isNotEmpty) {
@@ -260,59 +252,65 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
         .trim();
   }
 
+  /// Substring matches only count when the shorter string is at least
+  /// 3 characters, which avoids false positives from short fields.
+  bool _looseMatch(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return false;
+    if (a == b) return true;
+    final shorter = a.length <= b.length ? a : b;
+    final longer = a.length <= b.length ? b : a;
+    return shorter.length >= 3 && longer.contains(shorter);
+  }
+
   bool matchesCityProvince({
     required String targetCity,
     required String targetProvince,
     required String displayName,
-    Map? addressDetails,
+    Map<String, dynamic>? addressDetails,
   }) {
     final normCity = cleanText(targetCity);
     final normProv = cleanText(targetProvince);
+    if (normCity.isEmpty) return false;
 
-    bool ok = normCity.isNotEmpty;
+    final addr = addressDetails ?? {};
 
-    if (ok) {
-      final addr = addressDetails ?? {};
+    final cityParts = [
+      addr['city'],
+      addr['town'],
+      addr['village'],
+      addr['municipality'],
+      addr['county'],
+      addr['state_district'],
+      addr['suburb'],
+    ].map((e) => cleanText((e ?? '').toString())).where((s) => s.isNotEmpty);
 
-      final cityParts = [
-        addr['city'],
-        addr['town'],
-        addr['village'],
-        addr['municipality'],
-        addr['county'],
-        addr['state_district'],
-        addr['suburb'],
-      ].map((e) => cleanText((e ?? '').toString())).where((s) => s.isNotEmpty);
+    final normDisplay = cleanText(displayName);
 
-      final normDisplay = cleanText(displayName);
+    final cityMatched =
+        cityParts.any((c) => _looseMatch(c, normCity)) ||
+        (normCity.length >= 3 && normDisplay.contains(normCity));
 
-      ok =
-          cityParts.any(
-            (c) =>
-                c == normCity || c.contains(normCity) || normCity.contains(c),
-          ) ||
-          normDisplay.contains(normCity);
+    if (!cityMatched) return false;
 
-      if (ok && normProv.isNotEmpty) {
-        final rawState = cleanText((addr['state'] ?? '').toString());
-        final isIslamabad =
-            normCity == 'islamabad' || normProv.contains('islamabad');
+    if (normProv.isEmpty) return true;
 
-        if (!isIslamabad && rawState.isNotEmpty) {
-          ok =
-              rawState == normProv ||
-              rawState.contains(normProv) ||
-              normProv.contains(rawState) ||
-              normDisplay.contains(normProv);
-        }
-      }
+    final rawState = cleanText((addr['state'] ?? '').toString());
+    final isIslamabad =
+        normCity == 'islamabad' || normProv.contains('islamabad');
+
+    if (!isIslamabad && rawState.isNotEmpty) {
+      final provMatched =
+          _looseMatch(rawState, normProv) ||
+          (normProv.length >= 3 && normDisplay.contains(normProv));
+      if (!provMatched) return false;
     }
 
-    return ok;
+    return true;
   }
 
-  // FIX 1: return type now has <Map<String, dynamic>>
-  Future<Map<String, dynamic>> reverseGeo(
+  /// Returns null when the lookup fails (offline, timeout, bad response),
+  /// so callers can report a network problem instead of a location mismatch.
+  Future<Map<String, dynamic>?> reverseGeo(
     double latitude,
     double longitude,
   ) async {
@@ -333,19 +331,20 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
+        final display = (data['display_name'] ?? '').toString().trim();
+        if (display.isEmpty) return null;
 
-        return {
-          'display_name': (data['display_name'] ?? '').toString().trim(),
-          'address': data['address'] is Map
-              ? Map<String, dynamic>.from(data['address'])
-              : <String, dynamic>{},
-        };
+        final addr = data['address'] is Map
+            ? Map<String, dynamic>.from(data['address'])
+            : <String, dynamic>{};
+
+        return {'display_name': display, 'address': addr};
       }
     } catch (e) {
       debugPrint('Reverse geocoding error: $e');
     }
 
-    return {'display_name': '', 'address': <String, dynamic>{}};
+    return null;
   }
 
   Future<LatLng?> cityCenter(String targetCity, String targetProvince) async {
@@ -355,13 +354,15 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
         'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=$q',
       );
 
-      final res = await http.get(
-        uri,
-        headers: {
-          'User-Agent': 'DonateMedicinesApp/1.0',
-          'Accept-Language': 'en',
-        },
-      );
+      final res = await http
+          .get(
+            uri,
+            headers: {
+              'User-Agent': 'DonateMedicinesApp/1.0',
+              'Accept-Language': 'en',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
 
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
@@ -384,9 +385,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
 
   Future<void> useCurrentAddress() async {
     if (selectedCity.isEmpty || province.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select province and city first.')),
-      );
+      _showSnack('Please select province and city first.');
       return;
     }
 
@@ -395,13 +394,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please turn on device Location / GPS.'),
-            ),
-          );
-        }
+        _showSnack('Please turn on device Location / GPS.');
         return;
       }
 
@@ -411,24 +404,14 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
       }
 
       if (permission == LocationPermission.denied) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Location permission denied.')),
-          );
-        }
+        _showSnack('Location permission denied.');
         return;
       }
 
       if (permission == LocationPermission.deniedForever) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Location permission permanently denied. Enable it in App Settings.',
-              ),
-            ),
-          );
-        }
+        _showSnack(
+          'Location permission permanently denied. Enable it in App Settings.',
+        );
         await Geolocator.openAppSettings();
         return;
       }
@@ -446,15 +429,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
       }
 
       if (pos == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Could not get GPS fix. Try outdoors or pick from map.',
-              ),
-            ),
-          );
-        }
+        _showSnack('Could not get GPS fix. Try outdoors or pick from map.');
         return;
       }
 
@@ -464,45 +439,41 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
       final geo = await reverseGeo(currentLat, currentLng);
       if (!mounted) return;
 
-      final reverseDisplay = (geo['display_name'] ?? '').toString().trim();
-      final reverseAddr = Map<String, dynamic>.from(geo['address'] ?? {});
-
-      if (reverseDisplay.isNotEmpty) {
-        final ok = matchesCityProvince(
-          targetCity: selectedCity,
-          targetProvince: province,
-          displayName: reverseDisplay,
-          addressDetails: reverseAddr,
+      // Fail closed: if we cannot verify the GPS point, do not accept it.
+      if (geo == null) {
+        _showSnack(
+          'Could not verify this location (check your internet connection). Please try again or pick from map.',
         );
+        return;
+      }
 
-        if (!ok) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              backgroundColor: Colors.red,
-              content: Text(
-                "Selected city and current GPS location don't match",
-              ),
-            ),
-          );
-          return;
-        }
+      final reverseDisplay = geo['display_name'] as String;
+      final reverseAddr = Map<String, dynamic>.from(geo['address'] as Map);
+
+      final ok = matchesCityProvince(
+        targetCity: selectedCity,
+        targetProvince: province,
+        displayName: reverseDisplay,
+        addressDetails: reverseAddr,
+      );
+
+      if (!ok) {
+        _showSnack(
+          "Selected city and current GPS location don't match",
+          background: Colors.red,
+        );
+        return;
       }
 
       setState(() {
         lat = currentLat;
         lng = currentLng;
-        pickedAddress = reverseDisplay.isNotEmpty
-            ? reverseDisplay
-            : '$selectedCity, $province';
+        pickedAddress = reverseDisplay;
         pickedCity = selectedCity;
         pickedProvince = province;
       });
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Location error: $e')));
-      }
+      _showSnack('Location error: $e');
     } finally {
       if (mounted) {
         setState(() => fetchingAddress = false);
@@ -512,9 +483,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
 
   Future<void> pickMapLocation() async {
     if (selectedCity.isEmpty || province.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select province and city first.')),
-      );
+      _showSnack('Please select province and city first.');
       return;
     }
 
@@ -544,7 +513,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     final lngInput = TextEditingController(text: tempLng.toStringAsFixed(6));
     final searchInput = TextEditingController();
 
-    // FIX 2: showDialog now has <Map<String, dynamic>>
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -587,55 +555,63 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                         icon: const Icon(Icons.search),
                         onPressed: () async {
                           final searchText = searchInput.text.trim();
+                          if (searchText.isEmpty) return;
 
-                          if (searchText.isNotEmpty) {
-                            try {
-                              final q = Uri.encodeComponent(
-                                '$searchText, $selectedCity, $province, Pakistan',
-                              );
+                          try {
+                            final q = Uri.encodeComponent(
+                              '$searchText, $selectedCity, $province, Pakistan',
+                            );
 
-                              final uri = Uri.parse(
-                                'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=$q',
-                              );
+                            final uri = Uri.parse(
+                              'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=$q',
+                            );
 
-                              final res = await http.get(
-                                uri,
-                                headers: {
-                                  'User-Agent': 'DonateMedicinesApp/1.0',
-                                  'Accept-Language': 'en',
-                                },
-                              );
+                            final res = await http
+                                .get(
+                                  uri,
+                                  headers: {
+                                    'User-Agent': 'DonateMedicinesApp/1.0',
+                                    'Accept-Language': 'en',
+                                  },
+                                )
+                                .timeout(const Duration(seconds: 12));
 
-                              if (res.statusCode == 200) {
-                                final list = jsonDecode(res.body) as List;
+                            if (!ctx.mounted) return;
 
-                                if (list.isNotEmpty) {
-                                  final fLat = double.tryParse(
-                                    '${list.first['lat']}',
-                                  );
-                                  final fLng = double.tryParse(
-                                    '${list.first['lon']}',
-                                  );
+                            if (res.statusCode == 200) {
+                              final list = jsonDecode(res.body) as List;
 
-                                  if (fLat != null && fLng != null) {
-                                    setPoint(fLat, fLng, zoom: 14);
-                                  } else {
-                                    setDialogState(() {
-                                      errMsg = 'Invalid location coordinates.';
-                                    });
-                                  }
+                              if (list.isNotEmpty) {
+                                final fLat = double.tryParse(
+                                  '${list.first['lat']}',
+                                );
+                                final fLng = double.tryParse(
+                                  '${list.first['lon']}',
+                                );
+
+                                if (fLat != null && fLng != null) {
+                                  setPoint(fLat, fLng, zoom: 14);
                                 } else {
                                   setDialogState(() {
-                                    errMsg = 'Location not found.';
+                                    errMsg = 'Invalid location coordinates.';
                                   });
                                 }
-                              }
-                            } catch (e) {
-                              if (ctx.mounted) {
+                              } else {
                                 setDialogState(() {
-                                  errMsg = 'Unable to search location.';
+                                  errMsg = 'Location not found.';
                                 });
                               }
+                            } else {
+                              setDialogState(() {
+                                errMsg = 'Search failed. Please try again.';
+                              });
+                            }
+                          } catch (_) {
+                            if (ctx.mounted) {
+                              setDialogState(() {
+                                errMsg =
+                                    'Unable to search location. Check your internet connection.';
+                              });
                             }
                           }
                         },
@@ -753,11 +729,18 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                         final geo = await reverseGeo(pLat, pLng);
                         if (!ctx.mounted) return;
 
-                        final display = (geo['display_name'] ?? '')
-                            .toString()
-                            .trim();
+                        if (geo == null) {
+                          setDialogState(() {
+                            checking = false;
+                            errMsg =
+                                'Could not verify this pin. Check your internet connection and try again.';
+                          });
+                          return;
+                        }
+
+                        final display = geo['display_name'] as String;
                         final addrDetails = Map<String, dynamic>.from(
-                          geo['address'] ?? {},
+                          geo['address'] as Map,
                         );
 
                         final ok = matchesCityProvince(
@@ -774,13 +757,9 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                                 "Selected city and selected map address don't match";
                           });
                         } else {
-                          Navigator.of(ctx).pop({
-                            'lat': pLat,
-                            'lng': pLng,
-                            'address': display.isNotEmpty
-                                ? display
-                                : '$selectedCity, $province',
-                          });
+                          Navigator.of(
+                            ctx,
+                          ).pop({'lat': pLat, 'lng': pLng, 'address': display});
                         }
                       },
                 child: checking
@@ -819,33 +798,28 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     final password = passwordCtrl.text;
     final address = (pickedAddress ?? '').trim();
 
-    bool valid = true;
-    String errorText = '';
+    String? errorText;
 
-    if (email.isEmpty) {
-      valid = false;
+    if (fullName.isNotEmpty && !_nameRegex.hasMatch(fullName)) {
+      errorText =
+          'Full name must contain only alphabets (no numbers or special characters).';
+    } else if (email.isEmpty) {
       errorText = 'Please enter your email address.';
     } else if (!_gmailRegex.hasMatch(email)) {
-      valid = false;
       errorText =
           'Enter a valid Gmail address (letters, numbers, _ or . before @gmail.com).';
     } else if (password.isEmpty) {
-      valid = false;
       errorText = 'Please enter your password to confirm update.';
     } else if (phone.isNotEmpty && !_phoneRegex.hasMatch(phone)) {
-      valid = false;
       errorText = 'Phone number must be 11 digits and start with 03.';
     } else if (needsLocation &&
         (address.isNotEmpty || lat != null || lng != null) &&
         (pickedCity != selectedCity || pickedProvince != province)) {
-      valid = false;
       errorText = "Selected city and selected map address don't match";
     }
 
-    if (!valid) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(errorText)));
+    if (errorText != null) {
+      _showSnack(errorText);
       return;
     }
 
@@ -854,46 +828,43 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     try {
       final resolvedName = fullName.isNotEmpty ? fullName : originalName;
       final resolvedPhone = phone.isNotEmpty ? phone : originalPhone;
-      final hasNewLocation = address.isNotEmpty || (lat != null && lng != null);
+      final hasNewLocation =
+          needsLocation && (address.isNotEmpty || (lat != null && lng != null));
       final resolvedAddress = address.isNotEmpty ? address : originalAddress;
       final resolvedLat = lat ?? originalLat;
       final resolvedLng = lng ?? originalLng;
 
-      final res = await http.post(
-        Uri.parse('$baseUrl/api/profile/update'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'current_email': currentEmail.isNotEmpty ? currentEmail : email,
-          'password': password,
-          'full_name': fullName.isNotEmpty ? fullName : null,
-          'email': email,
-          'phone_number': phone.isNotEmpty ? phone : null,
-          'province_name': isManager
-              ? null
-              : (province.isNotEmpty ? province : null),
-          'city_name': isManager
-              ? null
-              : (selectedCity.isNotEmpty ? selectedCity : null),
-          'address': hasNewLocation && resolvedAddress.isNotEmpty
-              ? resolvedAddress
-              : null,
-          'latitude': hasNewLocation ? resolvedLat : null,
-          'longitude': hasNewLocation ? resolvedLng : null,
-          'resolved_full_name': resolvedName.isNotEmpty ? resolvedName : null,
-          'resolved_phone_number': resolvedPhone.isNotEmpty
-              ? resolvedPhone
-              : null,
-          'registration_no': ngoRegCtrl.text.trim().isNotEmpty
-              ? ngoRegCtrl.text.trim()
-              : null,
-          'vehicle_type': vehicleType,
-          'vehicle_no': vehicleNoCtrl.text.trim().isNotEmpty
-              ? vehicleNoCtrl.text.trim()
-              : null,
-          'availability_slot': availabilitySlot,
-          'is_available': isAvailable,
-        }),
-      );
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/api/profile/update'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'current_email': currentEmail.isNotEmpty ? currentEmail : email,
+              'password': password,
+              'full_name': fullName.isNotEmpty ? fullName : null,
+              'email': email,
+              'phone_number': phone.isNotEmpty ? phone : null,
+              'province_name': isManager
+                  ? null
+                  : (province.isNotEmpty ? province : null),
+              'city_name': isManager
+                  ? null
+                  : (selectedCity.isNotEmpty ? selectedCity : null),
+              'address': hasNewLocation && resolvedAddress.isNotEmpty
+                  ? resolvedAddress
+                  : null,
+              'latitude': hasNewLocation ? resolvedLat : null,
+              'longitude': hasNewLocation ? resolvedLng : null,
+              'resolved_full_name': resolvedName.isNotEmpty
+                  ? resolvedName
+                  : null,
+              'resolved_phone_number': resolvedPhone.isNotEmpty
+                  ? resolvedPhone
+                  : null,
+              'is_available': isAvailable,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (!mounted) return;
 
@@ -908,30 +879,17 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
 
         UserSession.loggedInEmail = email;
 
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: AppPalette.teal,
-              content: Text(data['message'] ?? 'Profile updated!'),
-            ),
-          );
-
-          Navigator.of(context).pop(true);
-        }
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: Colors.red,
-            content: Text(data['message'] ?? 'Update failed!'),
-          ),
+        if (!mounted) return;
+        _showSnack(
+          data['message'] ?? 'Profile updated!',
+          background: AppPalette.teal,
         );
+        Navigator.of(context).pop(true);
+      } else {
+        _showSnack(data['message'] ?? 'Update failed!', background: Colors.red);
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
+      _showSnack('Error: $e');
     } finally {
       if (mounted) {
         setState(() => isSaving = false);
@@ -1017,6 +975,10 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                         ? 'Current: $originalName (leave empty to keep)'
                         : 'Full Name (Optional)',
                     nameCtrl,
+                    keyboardType: TextInputType.name,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z\s]')),
+                    ],
                   ),
                   if (loadingLocations)
                     const Padding(
@@ -1043,7 +1005,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                                     ? null
                                     : (v) {
                                         if (v == null) return;
-
                                         setState(() {
                                           province = v;
                                           final list =
@@ -1074,7 +1035,6 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                                     ? null
                                     : (v) {
                                         if (v == null) return;
-
                                         setState(() {
                                           city = v;
                                           clearLocation();
@@ -1165,31 +1125,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                     ],
                     const SizedBox(height: 12),
                   ],
-                  if (role == 'ngo') ...[
-                    const Text('NGO Registration No. (Optional)'),
-                    const SizedBox(height: 6),
-                    _field('Registration Number', ngoRegCtrl),
-                  ],
                   if (role == 'rider') ...[
-                    const Text('Vehicle Type (Optional)'),
-                    const SizedBox(height: 6),
-                    _dropdown(vehicleTypes, vehicleType, (v) {
-                      setState(() {
-                        vehicleType = v ?? 'Motorbike';
-                      });
-                    }),
-                    const SizedBox(height: 12),
-                    const Text('Vehicle Number (Optional)'),
-                    const SizedBox(height: 6),
-                    _field('e.g. ABC-123', vehicleNoCtrl),
-                    const Text('Availability Slot (Optional)'),
-                    const SizedBox(height: 6),
-                    _dropdown(slots, availabilitySlot, (v) {
-                      setState(() {
-                        availabilitySlot = v ?? 'Morning';
-                      });
-                    }),
-                    const SizedBox(height: 12),
                     Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.symmetric(

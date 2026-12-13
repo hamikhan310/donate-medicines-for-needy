@@ -19,6 +19,7 @@ class SignupScreen extends StatefulWidget {
 
 class _SignupScreenState extends State<SignupScreen> {
   final String baseUrl = ApiConfig.baseUrl;
+  static final RegExp _nameRegex = RegExp(r'^[a-zA-Z]+(?:\s+[a-zA-Z]+)*$');
   static final RegExp _gmailRegex = RegExp(r'^[a-zA-Z0-9._]+@gmail\.com$');
   static final RegExp _phoneRegex = RegExp(r'^03\d{9}$');
 
@@ -79,10 +80,22 @@ class _SignupScreenState extends State<SignupScreen> {
     pickedProvinceValidated = null;
   }
 
+  void _showError(String message, {bool isMismatch = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: isMismatch ? Colors.red : null,
+        content: Text(message),
+      ),
+    );
+  }
+
   Future<void> loadLocations() async {
     setState(() => loadingLocations = true);
     try {
-      final res = await http.get(Uri.parse('$baseUrl/api/locations'));
+      final res = await http
+          .get(Uri.parse('$baseUrl/api/locations'))
+          .timeout(const Duration(seconds: 15));
       if (!mounted) return;
       final data = jsonDecode(res.body);
 
@@ -105,12 +118,11 @@ class _SignupScreenState extends State<SignupScreen> {
             city = firstCities.isNotEmpty ? firstCities.first : '';
           }
         });
+      } else {
+        _showError('Could not load provinces and cities. Please try again.');
       }
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Location load error: $e')));
+      _showError('Location load error: $e');
     } finally {
       if (mounted) setState(() => loadingLocations = false);
     }
@@ -133,7 +145,7 @@ class _SignupScreenState extends State<SignupScreen> {
     required String targetCity,
     required String targetProvince,
     required String displayName,
-    Map? addressDetails,
+    Map<String, dynamic>? addressDetails,
   }) {
     final normTargetCity = _normalize(targetCity);
     final normTargetProv = _normalize(targetProvince);
@@ -152,14 +164,18 @@ class _SignupScreenState extends State<SignupScreen> {
 
     final normDisplay = _normalize(displayName);
 
+    // Require at least 3 characters for substring matches to avoid false positives.
+    bool looseMatch(String a, String b) {
+      if (a.isEmpty || b.isEmpty) return false;
+      if (a == b) return true;
+      final shorter = a.length <= b.length ? a : b;
+      final longer = a.length <= b.length ? b : a;
+      return shorter.length >= 3 && longer.contains(shorter);
+    }
+
     final cityMatched =
-        candidateCityFields.any(
-          (c) =>
-              c == normTargetCity ||
-              c.contains(normTargetCity) ||
-              normTargetCity.contains(c),
-        ) ||
-        normDisplay.contains(normTargetCity);
+        candidateCityFields.any((c) => looseMatch(c, normTargetCity)) ||
+        (normTargetCity.length >= 3 && normDisplay.contains(normTargetCity));
 
     if (!cityMatched) return false;
 
@@ -170,18 +186,17 @@ class _SignupScreenState extends State<SignupScreen> {
         normTargetCity == 'islamabad' || normTargetProv.contains('islamabad');
     if (!isIslamabad && rawState.isNotEmpty) {
       final provMatched =
-          rawState == normTargetProv ||
-          rawState.contains(normTargetProv) ||
-          normTargetProv.contains(rawState) ||
-          normDisplay.contains(normTargetProv);
+          looseMatch(rawState, normTargetProv) ||
+          (normTargetProv.length >= 3 && normDisplay.contains(normTargetProv));
       if (!provMatched) return false;
     }
 
     return true;
   }
 
-  // FIX 1: return type now has <Map<String, dynamic>>
-  Future<Map<String, dynamic>> _reverseGeocodeDetails(
+  /// Returns null when the lookup fails (offline, timeout, bad response),
+  /// so callers can report a network problem instead of a location mismatch.
+  Future<Map<String, dynamic>?> _reverseGeocodeDetails(
     double latitude,
     double longitude,
   ) async {
@@ -201,13 +216,14 @@ class _SignupScreenState extends State<SignupScreen> {
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         final display = (data['display_name'] ?? '').toString().trim();
+        if (display.isEmpty) return null;
         final addr = data['address'] is Map
             ? Map<String, dynamic>.from(data['address'])
             : <String, dynamic>{};
         return {'display_name': display, 'address': addr};
       }
     } catch (_) {}
-    return {'display_name': '', 'address': <String, dynamic>{}};
+    return null;
   }
 
   Future<LatLng?> _geocodeSelectedCity(
@@ -219,13 +235,15 @@ class _SignupScreenState extends State<SignupScreen> {
       final uri = Uri.parse(
         'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=$q',
       );
-      final res = await http.get(
-        uri,
-        headers: {
-          'User-Agent': 'DonateMedicinesApp/1.0',
-          'Accept-Language': 'en',
-        },
-      );
+      final res = await http
+          .get(
+            uri,
+            headers: {
+              'User-Agent': 'DonateMedicinesApp/1.0',
+              'Accept-Language': 'en',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
       if (res.statusCode == 200) {
         final list = jsonDecode(res.body) as List;
         if (list.isNotEmpty) {
@@ -242,9 +260,7 @@ class _SignupScreenState extends State<SignupScreen> {
 
   Future<void> useCurrentAddress() async {
     if (selectedCity.isEmpty || province.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select province and city first.')),
-      );
+      _showError('Please select province and city first.');
       return;
     }
 
@@ -252,12 +268,7 @@ class _SignupScreenState extends State<SignupScreen> {
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Please turn on device Location / GPS.'),
-          ),
-        );
+        _showError('Please turn on device Location / GPS.');
         return;
       }
 
@@ -267,21 +278,13 @@ class _SignupScreenState extends State<SignupScreen> {
       }
 
       if (permission == LocationPermission.denied) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Location permission denied.')),
-        );
+        _showError('Location permission denied.');
         return;
       }
 
       if (permission == LocationPermission.deniedForever) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Location permission permanently denied. Enable it in App Settings.',
-            ),
-          ),
+        _showError(
+          'Location permission permanently denied. Enable it in App Settings.',
         );
         await Geolocator.openAppSettings();
         return;
@@ -300,14 +303,7 @@ class _SignupScreenState extends State<SignupScreen> {
       }
 
       if (pos == null) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Could not fetch current location. Please pick from map.',
-            ),
-          ),
-        );
+        _showError('Could not fetch current location. Please pick from map.');
         return;
       }
 
@@ -317,44 +313,41 @@ class _SignupScreenState extends State<SignupScreen> {
       final geo = await _reverseGeocodeDetails(currentLat, currentLng);
       if (!mounted) return;
 
-      final reverseDisplay = (geo['display_name'] ?? '').toString().trim();
-      final reverseAddr = Map<String, dynamic>.from(geo['address'] ?? {});
-
-      if (reverseDisplay.isNotEmpty) {
-        final isMatch = _matchesLocation(
-          targetCity: selectedCity,
-          targetProvince: province,
-          displayName: reverseDisplay,
-          addressDetails: reverseAddr,
+      // Fail closed: if we cannot verify the GPS point, do not accept it.
+      if (geo == null) {
+        _showError(
+          'Could not verify this location (check your internet connection). Please try again or pick from map.',
         );
+        return;
+      }
 
-        if (!isMatch) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              backgroundColor: Colors.red,
-              content: Text(
-                "Selected city and current GPS location don't match",
-              ),
-            ),
-          );
-          return;
-        }
+      final reverseDisplay = geo['display_name'] as String;
+      final reverseAddr = Map<String, dynamic>.from(geo['address'] as Map);
+
+      final isMatch = _matchesLocation(
+        targetCity: selectedCity,
+        targetProvince: province,
+        displayName: reverseDisplay,
+        addressDetails: reverseAddr,
+      );
+
+      if (!isMatch) {
+        _showError(
+          "Selected city and current GPS location don't match",
+          isMismatch: true,
+        );
+        return;
       }
 
       setState(() {
         lat = currentLat;
         lng = currentLng;
-        pickedAddress = reverseDisplay.isNotEmpty
-            ? reverseDisplay
-            : '$selectedCity, $province';
+        pickedAddress = reverseDisplay;
         pickedCityValidated = selectedCity;
         pickedProvinceValidated = province;
       });
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Location error: $e')));
+      _showError('Location error: $e');
     } finally {
       if (mounted) setState(() => fetchingCurrentAddress = false);
     }
@@ -362,9 +355,7 @@ class _SignupScreenState extends State<SignupScreen> {
 
   Future<void> pickMapLocation() async {
     if (selectedCity.isEmpty || province.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select province and city first.')),
-      );
+      _showError('Please select province and city first.');
       return;
     }
 
@@ -391,7 +382,6 @@ class _SignupScreenState extends State<SignupScreen> {
     final lngCtrl = TextEditingController(text: tempLng.toStringAsFixed(6));
     final searchCtrl = TextEditingController();
 
-    // FIX 2: showDialog now has <Map<String, dynamic>>
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -436,13 +426,15 @@ class _SignupScreenState extends State<SignupScreen> {
                             final uri = Uri.parse(
                               'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=${Uri.encodeComponent('$query, $selectedCity, $province, Pakistan')}',
                             );
-                            final res = await http.get(
-                              uri,
-                              headers: {
-                                'User-Agent': 'DonateMedicinesApp/1.0',
-                                'Accept-Language': 'en',
-                              },
-                            );
+                            final res = await http
+                                .get(
+                                  uri,
+                                  headers: {
+                                    'User-Agent': 'DonateMedicinesApp/1.0',
+                                    'Accept-Language': 'en',
+                                  },
+                                )
+                                .timeout(const Duration(seconds: 12));
                             if (res.statusCode == 200) {
                               final list = jsonDecode(res.body) as List;
                               if (list.isNotEmpty) {
@@ -568,11 +560,21 @@ class _SignupScreenState extends State<SignupScreen> {
                           parsedLat,
                           parsedLng,
                         );
-                        final display = (geo['display_name'] ?? '')
-                            .toString()
-                            .trim();
+
+                        if (!ctx.mounted) return;
+
+                        if (geo == null) {
+                          setDialogState(() {
+                            checkingPin = false;
+                            dialogError =
+                                'Could not verify this pin. Check your internet connection and try again.';
+                          });
+                          return;
+                        }
+
+                        final display = geo['display_name'] as String;
                         final addrDetails = Map<String, dynamic>.from(
-                          geo['address'] ?? {},
+                          geo['address'] as Map,
                         );
 
                         final isMatch = _matchesLocation(
@@ -581,8 +583,6 @@ class _SignupScreenState extends State<SignupScreen> {
                           displayName: display,
                           addressDetails: addrDetails,
                         );
-
-                        if (!ctx.mounted) return;
 
                         if (!isMatch) {
                           setDialogState(() {
@@ -596,9 +596,7 @@ class _SignupScreenState extends State<SignupScreen> {
                         Navigator.pop(ctx, {
                           'lat': parsedLat,
                           'lng': parsedLng,
-                          'address': display.isNotEmpty
-                              ? display
-                              : '$selectedCity, $province',
+                          'address': display,
                         });
                       },
                 child: checkingPin
@@ -645,51 +643,40 @@ class _SignupScreenState extends State<SignupScreen> {
         recoveryPhrase.isEmpty ||
         province.isEmpty ||
         selectedCity.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Please fill all fields!')));
+      _showError('Please fill all fields!');
+      return;
+    }
+
+    if (!_nameRegex.hasMatch(fullName)) {
+      _showError(
+        'Full name must contain only alphabets (no numbers or special characters).',
+      );
       return;
     }
 
     if (!_gmailRegex.hasMatch(email)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Enter a valid Gmail address (letters, numbers, _ or . before @gmail.com).',
-          ),
-        ),
+      _showError(
+        'Enter a valid Gmail address (letters, numbers, _ or . before @gmail.com).',
       );
       return;
     }
 
     if (!_phoneRegex.hasMatch(phone)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Phone number must be 11 digits and start with 03.'),
-        ),
-      );
+      _showError('Phone number must be 11 digits and start with 03.');
       return;
     }
 
     if (needsLocation) {
       if (address.isEmpty || lat == null || lng == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Please pick location from map or use current address!',
-            ),
-          ),
-        );
+        _showError('Please pick location from map or use current address!');
         return;
       }
 
       if (pickedCityValidated != selectedCity ||
           pickedProvinceValidated != province) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            backgroundColor: Colors.red,
-            content: Text("Selected city and selected map address don't match"),
-          ),
+        _showError(
+          "Selected city and selected map address don't match",
+          isMismatch: true,
         );
         return;
       }
@@ -698,42 +685,37 @@ class _SignupScreenState extends State<SignupScreen> {
     setState(() => isLoading = true);
 
     try {
-      final res = await http.post(
-        Uri.parse('$baseUrl/api/signup'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'full_name': fullName,
-          'email': email,
-          'phone_number': phone,
-          'password': password,
-          'recovery_phrase': recoveryPhrase,
-          'role_name': role,
-          'province_name': province,
-          'city_name': selectedCity,
-          'address': address.isNotEmpty ? address : null,
-          'latitude': lat,
-          'longitude': lng,
-        }),
-      );
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/api/signup'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'full_name': fullName,
+              'email': email,
+              'phone_number': phone,
+              'password': password,
+              'recovery_phrase': recoveryPhrase,
+              'role_name': role,
+              'province_name': province,
+              'city_name': selectedCity,
+              'address': needsLocation && address.isNotEmpty ? address : null,
+              'latitude': needsLocation ? lat : null,
+              'longitude': needsLocation ? lng : null,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (!mounted) return;
       final data = jsonDecode(res.body);
 
       if (res.statusCode == 200 && data['success'] == true) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Signup successful!')));
+        _showError('Signup successful!');
         Navigator.pop(context);
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(data['message'] ?? 'Signup failed!')),
-        );
+        _showError(data['message'] ?? 'Signup failed!');
       }
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+      _showError('Error: $e');
     } finally {
       if (mounted) setState(() => isLoading = false);
     }
@@ -808,12 +790,26 @@ class _SignupScreenState extends State<SignupScreen> {
           children: [
             const Text('Role'),
             const SizedBox(height: 6),
-            _dropdown(roles, role, (v) => setState(() => role = v!)),
+            _dropdown(
+              roles,
+              role,
+              (v) => setState(() {
+                role = v!;
+                if (!needsLocation) _clearPickedLocation();
+              }),
+            ),
             const SizedBox(height: 12),
 
             const Text('Full Name'),
             const SizedBox(height: 6),
-            _field('Full Name', nameController),
+            _field(
+              'Full Name',
+              nameController,
+              keyboardType: TextInputType.name,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z\s]')),
+              ],
+            ),
 
             if (loadingLocations)
               const Padding(
