@@ -372,11 +372,12 @@ router.get("/manager/orders/:email", async (req, res) => {
 
             const originLat = o.latitude !== null && o.latitude !== undefined ? o.latitude : (ngoUser ? ngoUser.latitude : null);
             const originLng = o.longitude !== null && o.longitude !== undefined ? o.longitude : (ngoUser ? ngoUser.longitude : null);
+            const orderCity = o.city || ctx.city_name;
 
             const nextCandidate = await findNearestNextWarehouse(
                 o.order_id,
                 o.warehouse_id || ctx.warehouse_id,
-                ctx.city_name,
+                orderCity,
                 originLat,
                 originLng,
                 medSummary,
