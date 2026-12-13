@@ -1,5 +1,3 @@
-// lib/screens/donor/donor_home_screen.dart
-
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
@@ -86,7 +84,8 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
         cat == 'completed') {
       return 'completed';
     }
-    if (st == 'in transit' ||
+    if (st == 'transit' ||
+        st == 'in transit' ||
         st == 'in_transit' ||
         st == 'collected' ||
         st == 'picked' ||
@@ -99,6 +98,14 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
       return 'pickups';
     }
     return 'pending';
+  }
+
+  List<_Donation> _deduplicateDonations(List<_Donation> items) {
+    final Map<int, _Donation> uniqueById = {};
+    for (final item in items) {
+      uniqueById[item.donationId] = item;
+    }
+    return uniqueById.values.toList();
   }
 
   int get totalDonationsCount => myDonations.length;
@@ -131,12 +138,13 @@ class _DonorHomeScreenState extends State<DonorHomeScreen> {
       if (response.statusCode == 200 && response.body.trim().startsWith('{')) {
         final data = jsonDecode(response.body);
         if (data['success'] == true) {
+          final parsed = (data['donations'] as List? ?? [])
+              .map((item) => _Donation.fromJson(item))
+              .toList();
           setState(() {
             donorName = data['donor_name'] ?? 'Donor';
             donatedTotal = data['total_donated'] ?? 0;
-            myDonations = (data['donations'] as List? ?? [])
-                .map((item) => _Donation.fromJson(item))
-                .toList();
+            myDonations = _deduplicateDonations(parsed);
             isLoading = false;
           });
           return;
@@ -463,11 +471,17 @@ class DonorFilteredDonationsScreen extends StatefulWidget {
 class _DonorFilteredDonationsScreenState
     extends State<DonorFilteredDonationsScreen> {
   late String _selectedFilter;
+  late List<_Donation> _uniqueDonations;
 
   @override
   void initState() {
     super.initState();
     _selectedFilter = widget.initialFilter;
+    final Map<int, _Donation> uniqueMap = {};
+    for (final d in widget.donations) {
+      uniqueMap[d.donationId] = d;
+    }
+    _uniqueDonations = uniqueMap.values.toList();
   }
 
   String _classifyStatus(String rawStatus, String rawCategory) {
@@ -486,7 +500,8 @@ class _DonorFilteredDonationsScreenState
         cat == 'completed') {
       return 'completed';
     }
-    if (st == 'in transit' ||
+    if (st == 'transit' ||
+        st == 'in transit' ||
         st == 'in_transit' ||
         st == 'collected' ||
         st == 'picked' ||
@@ -502,15 +517,15 @@ class _DonorFilteredDonationsScreenState
   }
 
   int _countFor(String key) {
-    if (key == 'all') return widget.donations.length;
-    return widget.donations
+    if (key == 'all') return _uniqueDonations.length;
+    return _uniqueDonations
         .where((d) => _classifyStatus(d.status, d.category) == key)
         .length;
   }
 
   List<_Donation> get _filteredList {
-    if (_selectedFilter == 'all') return widget.donations;
-    return widget.donations
+    if (_selectedFilter == 'all') return _uniqueDonations;
+    return _uniqueDonations
         .where((d) => _classifyStatus(d.status, d.category) == _selectedFilter)
         .toList();
   }
@@ -686,6 +701,7 @@ class _StatusChip extends StatelessWidget {
       bgColor = AppPalette.green;
       txtColor = AppPalette.greenText;
     } else if ([
+      'transit',
       'in transit',
       'in_transit',
       'picked up',

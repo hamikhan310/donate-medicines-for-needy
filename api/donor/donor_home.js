@@ -2,6 +2,35 @@ const express = require("express");
 const router = express.Router();
 const { queryDb } = require("../../db");
 
+const PICKUP_OR_TRANSIT_STATUSES = new Set([
+    "transit",
+    "in transit",
+    "in_transit",
+    "picked up",
+    "picked_up",
+    "pickedup",
+    "picked",
+    "collected",
+    "en_route"
+]);
+
+const COMPLETED_STATUSES = new Set([
+    "completed",
+    "delivered",
+    "sorted"
+]);
+
+const REJECTED_STATUSES = new Set([
+    "rejected",
+    "cancelled",
+    "declined"
+]);
+
+const DONATED_TOTAL_STATUSES = new Set([
+    ...PICKUP_OR_TRANSIT_STATUSES,
+    ...COMPLETED_STATUSES
+]);
+
 router.get("/donor-home", async (req, res) => {
     const email = String(req.query.email || "").trim().toLowerCase();
 
@@ -22,7 +51,7 @@ router.get("/donor-home", async (req, res) => {
         const donorId = Number(donor.user_id);
 
         const donationsRes = await queryDb(
-            "SELECT donation_id, medicine_name, quantity, status, pickup_address, notes, created_at FROM dbo.donations WHERE donor_id = @donorId ORDER BY donation_id DESC",
+            "SELECT DISTINCT donation_id, medicine_name, quantity, status, pickup_address, notes, created_at FROM dbo.donations WHERE donor_id = @donorId ORDER BY donation_id DESC",
             { donorId: donorId }
         );
 
@@ -41,6 +70,8 @@ router.get("/donor-home", async (req, res) => {
             }
         }
 
+        const seenDonationIds = new Set();
+
         let totalDonations = 0;
         let pendingCount = 0;
         let pickupsCount = 0;
@@ -54,6 +85,12 @@ router.get("/donor-home", async (req, res) => {
         for (let i = 0; i < donRows.length; i++) {
             const d = donRows[i];
             const dId = Number(d.donation_id);
+
+            if (seenDonationIds.has(dId)) {
+                continue;
+            }
+            seenDonationIds.add(dId);
+
             const rawStatus = String(d.status || "pending").trim();
             const lower = rawStatus.toLowerCase();
             const qty = Number(d.quantity || 0);
@@ -62,30 +99,13 @@ router.get("/donor-home", async (req, res) => {
             totalDonations = totalDonations + 1;
 
             let category = "pending";
-            if (
-                lower === "rejected" ||
-                lower === "cancelled" ||
-                lower === "declined"
-            ) {
+            if (REJECTED_STATUSES.has(lower)) {
                 category = "rejected";
                 rejectedCount = rejectedCount + 1;
-            } else if (
-                lower === "completed" ||
-                lower === "delivered" ||
-                lower === "sorted"
-            ) {
+            } else if (COMPLETED_STATUSES.has(lower)) {
                 category = "completed";
                 completedCount = completedCount + 1;
-            } else if (
-                lower === "in transit" ||
-                lower === "in_transit" ||
-                lower === "picked up" ||
-                lower === "picked_up" ||
-                lower === "pickedup" ||
-                lower === "picked" ||
-                lower === "collected" ||
-                lower === "en_route"
-            ) {
+            } else if (PICKUP_OR_TRANSIT_STATUSES.has(lower)) {
                 category = "pickups";
                 pickupsCount = pickupsCount + 1;
             } else {
@@ -93,18 +113,7 @@ router.get("/donor-home", async (req, res) => {
                 pendingCount = pendingCount + 1;
             }
 
-            if (
-                lower === "collected" ||
-                lower === "picked up" ||
-                lower === "picked_up" ||
-                lower === "pickedup" ||
-                lower === "picked" ||
-                lower === "in transit" ||
-                lower === "in_transit" ||
-                lower === "delivered" ||
-                lower === "completed" ||
-                lower === "sorted"
-            ) {
+            if (DONATED_TOTAL_STATUSES.has(lower)) {
                 totalMedicinesDonated = totalMedicinesDonated + qty;
             }
 
