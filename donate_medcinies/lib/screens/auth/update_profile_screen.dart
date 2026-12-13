@@ -29,6 +29,12 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   String province = '';
   String city = '';
 
+  String originalName = '';
+  String originalPhone = '';
+  String originalAddress = '';
+  double? originalLat;
+  double? originalLng;
+
   bool isLoading = true;
   bool isSaving = false;
   bool loadingLocations = true;
@@ -64,6 +70,8 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   String get selectedCity => cityList.contains(city)
       ? city
       : (cityList.isNotEmpty ? cityList.first : '');
+
+  bool get isManager => role == 'manager' || role == 'warehouse manager';
 
   bool get needsLocation => role == 'donor' || role == 'ngo';
 
@@ -187,12 +195,20 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
               ? double.tryParse('${u['longitude']}')
               : null;
           final loadedAddr = (u['address'] ?? '').toString().trim();
+          final loadedName = (u['full_name'] ?? '').toString().trim();
+          final loadedPhone = (u['phone'] ?? '').toString().trim();
 
           setState(() {
             role = (u['role_name'] ?? 'donor').toString().trim().toLowerCase();
-            nameCtrl.text = (u['full_name'] ?? '').toString();
+            originalName = loadedName;
+            originalPhone = loadedPhone;
+            originalAddress = loadedAddr;
+            originalLat = loadedLat;
+            originalLng = loadedLng;
+
+            nameCtrl.clear();
             emailCtrl.text = (u['email'] ?? email).toString();
-            phoneCtrl.text = (u['phone'] ?? '').toString();
+            phoneCtrl.clear();
             ngoRegCtrl.text = (u['ngo_registration_no'] ?? '').toString();
 
             final vType = (u['vehicle_type'] ?? 'Motorbike').toString().trim();
@@ -205,23 +221,24 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
             availabilitySlot = slots.contains(slot) ? slot : 'Morning';
             isAvailable = u['is_available'] == true;
 
-            if (loadedProv.isNotEmpty && provinces.contains(loadedProv)) {
+            if (loadedProv.isNotEmpty) {
+              if (!provinces.contains(loadedProv)) {
+                provinces = [loadedProv, ...provinces];
+              }
               province = loadedProv;
             }
 
-            final provCities = citiesByProvince[province] ?? [];
-            if (loadedCity.isNotEmpty && provCities.contains(loadedCity)) {
+            if (loadedCity.isNotEmpty) {
+              final existingCities = List<String>.from(
+                citiesByProvince[province] ?? [],
+              );
+              if (!existingCities.contains(loadedCity)) {
+                citiesByProvince[province] = [loadedCity, ...existingCities];
+              }
               city = loadedCity;
             }
 
-            if (loadedAddr.isNotEmpty ||
-                (loadedLat != null && loadedLng != null)) {
-              pickedAddress = loadedAddr.isNotEmpty ? loadedAddr : null;
-              lat = loadedLat;
-              lng = loadedLng;
-              pickedCity = city;
-              pickedProvince = province;
-            }
+            clearLocation();
           });
         }
       }
@@ -294,6 +311,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     return ok;
   }
 
+  // FIX 1: return type now has <Map<String, dynamic>>
   Future<Map<String, dynamic>> reverseGeo(
     double latitude,
     double longitude,
@@ -526,6 +544,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     final lngInput = TextEditingController(text: tempLng.toStringAsFixed(6));
     final searchInput = TextEditingController();
 
+    // FIX 2: showDialog now has <Map<String, dynamic>>
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -803,13 +822,16 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     bool valid = true;
     String errorText = '';
 
-    if (password.isEmpty) {
+    if (email.isEmpty) {
       valid = false;
-      errorText = 'Please enter your password to confirm update.';
-    } else if (email.isNotEmpty && !_gmailRegex.hasMatch(email)) {
+      errorText = 'Please enter your email address.';
+    } else if (!_gmailRegex.hasMatch(email)) {
       valid = false;
       errorText =
           'Enter a valid Gmail address (letters, numbers, _ or . before @gmail.com).';
+    } else if (password.isEmpty) {
+      valid = false;
+      errorText = 'Please enter your password to confirm update.';
     } else if (phone.isNotEmpty && !_phoneRegex.hasMatch(phone)) {
       valid = false;
       errorText = 'Phone number must be 11 digits and start with 03.';
@@ -830,22 +852,37 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
     setState(() => isSaving = true);
 
     try {
-      final effectiveEmail = email.isNotEmpty ? email : currentEmail;
+      final resolvedName = fullName.isNotEmpty ? fullName : originalName;
+      final resolvedPhone = phone.isNotEmpty ? phone : originalPhone;
+      final hasNewLocation = address.isNotEmpty || (lat != null && lng != null);
+      final resolvedAddress = address.isNotEmpty ? address : originalAddress;
+      final resolvedLat = lat ?? originalLat;
+      final resolvedLng = lng ?? originalLng;
 
       final res = await http.post(
         Uri.parse('$baseUrl/api/profile/update'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
-          'current_email': currentEmail,
+          'current_email': currentEmail.isNotEmpty ? currentEmail : email,
           'password': password,
           'full_name': fullName.isNotEmpty ? fullName : null,
-          'email': effectiveEmail,
+          'email': email,
           'phone_number': phone.isNotEmpty ? phone : null,
-          'province_name': province.isNotEmpty ? province : null,
-          'city_name': selectedCity.isNotEmpty ? selectedCity : null,
-          'address': address.isNotEmpty ? address : null,
-          'latitude': lat,
-          'longitude': lng,
+          'province_name': isManager
+              ? null
+              : (province.isNotEmpty ? province : null),
+          'city_name': isManager
+              ? null
+              : (selectedCity.isNotEmpty ? selectedCity : null),
+          'address': hasNewLocation && resolvedAddress.isNotEmpty
+              ? resolvedAddress
+              : null,
+          'latitude': hasNewLocation ? resolvedLat : null,
+          'longitude': hasNewLocation ? resolvedLng : null,
+          'resolved_full_name': resolvedName.isNotEmpty ? resolvedName : null,
+          'resolved_phone_number': resolvedPhone.isNotEmpty
+              ? resolvedPhone
+              : null,
           'registration_no': ngoRegCtrl.text.trim().isNotEmpty
               ? ngoRegCtrl.text.trim()
               : null,
@@ -865,11 +902,11 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
       if (res.statusCode == 200 && data['success'] == true) {
         final prefs = await SharedPreferences.getInstance();
 
-        await prefs.setString('email', effectiveEmail);
-        await prefs.setString('user_email', effectiveEmail);
-        await prefs.setString('loggedInEmail', effectiveEmail);
+        await prefs.setString('email', email);
+        await prefs.setString('user_email', email);
+        await prefs.setString('loggedInEmail', email);
 
-        UserSession.loggedInEmail = effectiveEmail;
+        UserSession.loggedInEmail = email;
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -937,7 +974,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
   Widget _dropdown(
     List<String> items,
     String value,
-    ValueChanged<String?> onChanged,
+    ValueChanged<String?>? onChanged,
   ) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -975,7 +1012,12 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                 children: [
                   const Text('Full Name (Optional)'),
                   const SizedBox(height: 6),
-                  _field('Full Name', nameCtrl),
+                  _field(
+                    originalName.isNotEmpty
+                        ? 'Current: $originalName (leave empty to keep)'
+                        : 'Full Name (Optional)',
+                    nameCtrl,
+                  ),
                   if (loadingLocations)
                     const Padding(
                       padding: EdgeInsets.all(12),
@@ -988,18 +1030,31 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Province (Optional)'),
+                              Text(
+                                isManager
+                                    ? 'Province (Locked)'
+                                    : 'Province (Optional)',
+                              ),
                               const SizedBox(height: 6),
-                              _dropdown(provinces, province, (v) {
-                                if (v == null) return;
+                              _dropdown(
+                                provinces,
+                                province,
+                                isManager
+                                    ? null
+                                    : (v) {
+                                        if (v == null) return;
 
-                                setState(() {
-                                  province = v;
-                                  final list = citiesByProvince[province] ?? [];
-                                  city = list.isNotEmpty ? list.first : '';
-                                  clearLocation();
-                                });
-                              }),
+                                        setState(() {
+                                          province = v;
+                                          final list =
+                                              citiesByProvince[province] ?? [];
+                                          city = list.isNotEmpty
+                                              ? list.first
+                                              : '';
+                                          clearLocation();
+                                        });
+                                      },
+                              ),
                             ],
                           ),
                         ),
@@ -1008,16 +1063,24 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('City (Optional)'),
+                              Text(
+                                isManager ? 'City (Locked)' : 'City (Optional)',
+                              ),
                               const SizedBox(height: 6),
-                              _dropdown(cityList, selectedCity, (v) {
-                                if (v == null) return;
+                              _dropdown(
+                                cityList,
+                                selectedCity,
+                                isManager
+                                    ? null
+                                    : (v) {
+                                        if (v == null) return;
 
-                                setState(() {
-                                  city = v;
-                                  clearLocation();
-                                });
-                              }),
+                                        setState(() {
+                                          city = v;
+                                          clearLocation();
+                                        });
+                                      },
+                              ),
                             ],
                           ),
                         ),
@@ -1090,6 +1153,15 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                           ],
                         ),
                       ),
+                    ] else if (originalAddress.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Saved address kept if unchanged: $originalAddress',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
                     ],
                     const SizedBox(height: 12),
                   ],
@@ -1141,7 +1213,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                       ),
                     ),
                   ],
-                  const Text('Email (Optional)'),
+                  const Text('Email *'),
                   const SizedBox(height: 6),
                   _field(
                     'example_1.name@gmail.com',
@@ -1156,7 +1228,9 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                   const Text('Phone (Optional)'),
                   const SizedBox(height: 6),
                   _field(
-                    '03XXXXXXXXX',
+                    originalPhone.isNotEmpty
+                        ? 'Current: $originalPhone (leave empty to keep)'
+                        : '03XXXXXXXXX (Optional)',
                     phoneCtrl,
                     keyboardType: TextInputType.phone,
                     inputFormatters: [
@@ -1164,7 +1238,7 @@ class _UpdateProfileScreenState extends State<UpdateProfileScreen> {
                       LengthLimitingTextInputFormatter(11),
                     ],
                   ),
-                  const Text('Confirm Password *'),
+                  const Text('Password *'),
                   const SizedBox(height: 6),
                   _field(
                     'Enter current password to save',

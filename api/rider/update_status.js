@@ -11,15 +11,17 @@ async function handleRiderStatusUpdate(req, res) {
 
     try {
         // 1. NGO ORDER DELIVERY (Updates dbo.ngo_orders)
-        if (taskType === "ngo_order" || orderId > 0) {
+        if (taskType === "ngo_order") {
             const targetOrderId = orderId || Number(req.body.record_id || req.body.id || 0);
             if (!targetOrderId) {
                 return res.status(400).json({ success: false, message: "order_id is required." });
             }
 
             let newOrderStatus = "picked_up";
+            let msg = "Picked up";
             if (statusLower === "delivered" || statusLower === "completed") {
                 newOrderStatus = "delivered";
+                msg = "Delivered";
             }
 
             await queryDb(
@@ -30,7 +32,7 @@ async function handleRiderStatusUpdate(req, res) {
             return res.status(200).json({
                 success: true,
                 status: newOrderStatus,
-                message: "NGO Order updated to " + newOrderStatus
+                message: msg
             });
         }
 
@@ -53,7 +55,7 @@ async function handleRiderStatusUpdate(req, res) {
             return res.status(200).json({
                 success: true,
                 status: "PickedUp",
-                message: "Donation marked as PickedUp"
+                message: "Picked up"
             });
         }
 
@@ -67,10 +69,12 @@ async function handleRiderStatusUpdate(req, res) {
                 "SELECT warehouse_id FROM dbo.donations WHERE donation_id = @donId",
                 { donId: targetDonId }
             );
-            const whId = donRes.recordset.length > 0 ? Number(donRes.recordset[0].warehouse_id) : 1;
+            const whId = donRes.recordset.length > 0 && donRes.recordset[0].warehouse_id
+                ? Number(donRes.recordset[0].warehouse_id)
+                : 1;
 
             const itemsRes = await queryDb(
-                "SELECT item_id, medicine_id, medicine_name, batch_no, quantity, expiry_date FROM dbo.donation_items WHERE donation_id = @donId",
+                "SELECT item_id, medicine_id, medicine_name, quantity, expiry_date FROM dbo.donation_items WHERE donation_id = @donId",
                 { donId: targetDonId }
             );
 
@@ -82,13 +86,12 @@ async function handleRiderStatusUpdate(req, res) {
 
                 if (checkInv.recordset.length === 0) {
                     await queryDb(
-                        "INSERT INTO dbo.inventory (warehouse_id, medicine_id, source_item_id, medicine_name, batch_no, quantity, expiry_date, status) VALUES (@whId, @medId, @itemId, @medName, @batchNo, @qty, @expDate, 'unsorted')",
+                        "INSERT INTO dbo.inventory (warehouse_id, medicine_id, source_item_id, medicine_name, quantity, expiry_date, status) VALUES (@whId, @medId, @itemId, @medName, @qty, @expDate, 'unsorted')",
                         {
                             whId: whId,
                             medId: it.medicine_id,
                             itemId: Number(it.item_id),
                             medName: it.medicine_name || "Medicine",
-                            batchNo: it.batch_no || null,
                             qty: Number(it.quantity || 0),
                             expDate: it.expiry_date || null
                         }
@@ -99,7 +102,7 @@ async function handleRiderStatusUpdate(req, res) {
             return res.status(200).json({
                 success: true,
                 status: "delivered",
-                message: "Donation delivered to warehouse"
+                message: "Delivered"
             });
         }
 

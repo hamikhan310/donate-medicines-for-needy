@@ -35,7 +35,7 @@ router.get("/rider/dashboard", async (req, res) => {
         );
 
         const donItemsRes = await queryDb(
-            "SELECT di.item_id, di.donation_id, di.medicine_id, di.medicine_name, di.medicine_category, di.quantity, di.unit, di.expiry_date, di.batch_no, di.pack_condition, di.is_collected, m.name AS med_name, m.generic_name, m.chemical_formula FROM dbo.donation_items di INNER JOIN dbo.donations d ON di.donation_id = d.donation_id LEFT JOIN dbo.medicines m ON di.medicine_id = m.medicine_id WHERE d.rider_id = @riderId ORDER BY di.item_id ASC",
+            "SELECT di.item_id, di.donation_id, di.medicine_id, di.medicine_name, di.medicine_category, di.quantity, di.unit, di.expiry_date, di.is_collected, m.name AS med_name, m.generic_name, m.chemical_formula FROM dbo.donation_items di INNER JOIN dbo.donations d ON di.donation_id = d.donation_id LEFT JOIN dbo.medicines m ON di.medicine_id = m.medicine_id WHERE d.rider_id = @riderId ORDER BY di.item_id ASC",
             { riderId: riderId }
         );
 
@@ -56,8 +56,6 @@ router.get("/rider/dashboard", async (req, res) => {
                 quantity: Number(it.quantity || 0),
                 unit: it.unit || "units",
                 expiry_date: it.expiry_date ? String(it.expiry_date).slice(0, 10) : "",
-                batch_no: it.batch_no || "",
-                pack_condition: it.pack_condition || "Sealed",
                 is_collected: it.is_collected ? true : false
             });
         }

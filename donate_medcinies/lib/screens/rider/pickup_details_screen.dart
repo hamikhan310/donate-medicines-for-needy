@@ -1,7 +1,6 @@
-// lib/screens/rider/pickup_details_screen.dart
-
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
@@ -21,6 +20,19 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
   final String baseUrl = ApiConfig.baseUrl;
   final MapController _mapController = MapController();
 
+  static const Map<String, LatLng> _cityCoords = {
+    'karachi': LatLng(24.8607, 67.0011),
+    'hyderabad': LatLng(25.3960, 68.3578),
+    'sukkur': LatLng(27.7131, 68.8492),
+    'quetta': LatLng(30.1798, 66.9750),
+    'multan': LatLng(30.1575, 71.5249),
+    'faisalabad': LatLng(31.4504, 73.1350),
+    'lahore': LatLng(31.5204, 74.3587),
+    'rawalpindi': LatLng(33.5651, 73.0169),
+    'islamabad': LatLng(33.6844, 73.0479),
+    'peshawar': LatLng(34.0151, 71.5249),
+  };
+
   Map _pickup = {};
   String _riderEmail = '';
   List _checklist = [];
@@ -28,14 +40,36 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
   bool _isDelivered = false;
   bool _isSubmitting = false;
   bool _loaded = false;
+  bool _showPhoneNumber = false;
 
-  LatLng _targetPoint = const LatLng(33.5984, 73.0479);
+  LatLng _warehousePoint = const LatLng(33.5984, 73.0479);
+  LatLng _stopPoint = const LatLng(33.6844, 73.0479);
+  String _warehouseLabel = 'Warehouse';
   String _targetAddress = 'City Warehouse';
 
   @override
   void initState() {
     super.initState();
     _initDetails();
+  }
+
+  LatLng _resolveCityFallback(String text, LatLng fallback) {
+    final lower = text.toLowerCase();
+    for (final entry in _cityCoords.entries) {
+      if (lower.contains(entry.key)) {
+        return entry.value;
+      }
+    }
+    return fallback;
+  }
+
+  bool _checkIsNgoOrder(Map taskMap) {
+    final type = (taskMap['task_type'] ?? '').toString().trim().toLowerCase();
+    if (type == 'ngo_order') return true;
+    if (type == 'donation') return false;
+    final code = (taskMap['code'] ?? '').toString().trim().toUpperCase();
+    if (code.startsWith('#NGO')) return true;
+    return taskMap['order_id'] != null && taskMap['donation_id'] == null;
   }
 
   Future<void> _initDetails() async {
@@ -76,30 +110,70 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
         currentStatus == 'picked_up' ||
         currentStatus == 'pickedup';
 
-    final double wLat =
-        double.tryParse('${taskMap['warehouse_lat'] ?? 33.5984}') ?? 33.5984;
-    final double wLng =
-        double.tryParse('${taskMap['warehouse_lng'] ?? 73.0479}') ?? 73.0479;
-    final double pLat =
-        double.tryParse('${taskMap['pickup_lat'] ?? 33.6844}') ?? 33.6844;
-    final double pLng =
-        double.tryParse('${taskMap['pickup_lng'] ?? 73.0479}') ?? 73.0479;
+    final rawWhName =
+        (taskMap['warehouse_name'] ??
+                taskMap['warehouse_address'] ??
+                'City Warehouse')
+            .toString()
+            .trim();
+    final stopAddress = (taskMap['address'] ?? '').toString().trim();
 
-    final bool isNgo =
-        (taskMap['task_type'] ?? 'donation').toString() == 'ngo_order';
+    String formattedWhLabel = rawWhName;
+    if (!rawWhName.toLowerCase().startsWith('warehouse')) {
+      formattedWhLabel = 'Warehouse $rawWhName';
+    }
+
+    final double? parsedWLat = double.tryParse(
+      '${taskMap['warehouse_lat'] ?? ''}',
+    );
+    final double? parsedWLng = double.tryParse(
+      '${taskMap['warehouse_lng'] ?? ''}',
+    );
+    final double? parsedPLat = double.tryParse(
+      '${taskMap['pickup_lat'] ?? ''}',
+    );
+    final double? parsedPLng = double.tryParse(
+      '${taskMap['pickup_lng'] ?? ''}',
+    );
+
+    final fallbackCoords = _resolveCityFallback(
+      '$rawWhName $stopAddress',
+      const LatLng(30.1798, 66.9750),
+    );
+
+    final LatLng resolvedWarehouse =
+        (parsedWLat != null &&
+            parsedWLng != null &&
+            parsedWLat != 0 &&
+            parsedWLng != 0)
+        ? LatLng(parsedWLat, parsedWLng)
+        : fallbackCoords;
+
+    final LatLng resolvedStop =
+        (parsedPLat != null &&
+            parsedPLng != null &&
+            parsedPLat != 0 &&
+            parsedPLng != 0)
+        ? LatLng(parsedPLat, parsedPLng)
+        : LatLng(
+            resolvedWarehouse.latitude + 0.012,
+            resolvedWarehouse.longitude + 0.012,
+          );
+
+    final bool isNgo = _checkIsNgoOrder(taskMap);
+
+    _warehouseLabel = formattedWhLabel;
+    _warehousePoint = resolvedWarehouse;
+    _stopPoint = resolvedStop;
 
     if (isNgo) {
-      _targetPoint = reached ? LatLng(pLat, pLng) : LatLng(wLat, wLng);
       _targetAddress = reached
-          ? (taskMap['address'] ?? 'NGO Delivery Address').toString()
-          : (taskMap['warehouse_address'] ??
-                    taskMap['warehouse_name'] ??
-                    'City Warehouse')
-                .toString();
+          ? (stopAddress.isNotEmpty ? stopAddress : 'NGO Delivery Address')
+          : formattedWhLabel;
     } else {
-      _targetPoint = LatLng(wLat, wLng);
-      _targetAddress = (taskMap['warehouse_address'] ?? 'City Warehouse')
-          .toString();
+      _targetAddress = reached
+          ? formattedWhLabel
+          : (stopAddress.isNotEmpty ? stopAddress : 'Donor Pickup Address');
     }
 
     final mainMed = (taskMap['medicine_name'] ?? 'Medicine').toString();
@@ -123,28 +197,59 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
   }
 
   Future<void> _updateTaskStatus(String newStatus) async {
+    if (newStatus == 'collected' && !_allMedicinesChecked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Colors.orange,
+          content: Text(
+            'Please check the medicine checkbox first before marking picked up.',
+          ),
+        ),
+      );
+      return;
+    }
+
     setState(() => _isSubmitting = true);
     try {
+      final bool isNgo = _checkIsNgoOrder(_pickup);
+
+      final Map<String, dynamic> payload = {
+        'task_type': isNgo ? 'ngo_order' : 'donation',
+        'status': newStatus,
+        'email': _riderEmail,
+      };
+
+      if (isNgo) {
+        payload['order_id'] = _pickup['order_id'] ?? _pickup['record_id'];
+        payload['record_id'] = _pickup['order_id'] ?? _pickup['record_id'];
+      } else {
+        payload['donation_id'] = _pickup['donation_id'] ?? _pickup['record_id'];
+        payload['record_id'] = _pickup['donation_id'] ?? _pickup['record_id'];
+      }
+
       final res = await http.post(
         Uri.parse('$baseUrl/api/rider/update-status'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'record_id': _pickup['record_id'] ?? _pickup['donation_id'],
-          'donation_id': _pickup['donation_id'],
-          'order_id': _pickup['order_id'] ?? _pickup['donation_id'],
-          'task_type': _pickup['task_type'] ?? 'donation',
-          'status': newStatus,
-          'email': _riderEmail,
-        }),
+        body: jsonEncode(payload),
       );
 
       final data = jsonDecode(res.body);
       if (!mounted) return;
 
       if (res.statusCode == 200 && data['success'] == true) {
+        final prefs = await SharedPreferences.getInstance();
+        _pickup['status'] = newStatus == 'collected'
+            ? 'picked_up'
+            : 'delivered';
+        await prefs.setString('selected_rider_task', jsonEncode(_pickup));
+
         setState(() {
           if (newStatus == 'collected') {
             _isReached = true;
+            _targetAddress = isNgo
+                ? (_pickup['address'] ?? 'NGO Delivery Address').toString()
+                : _warehouseLabel;
+            _mapController.move(isNgo ? _stopPoint : _warehousePoint, 13.5);
             for (int i = 0; i < _checklist.length; i++) {
               _checklist[i]['checked'] = true;
             }
@@ -156,10 +261,11 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
             }
           }
         });
+
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: AppPalette.teal,
-            content: Text(data['message'] ?? 'Status updated!'),
+            content: Text(newStatus == 'collected' ? 'Picked up' : 'Delivered'),
           ),
         );
       } else {
@@ -180,8 +286,66 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
     }
   }
 
+  void _showPhoneDialog(String roleLabel, String name, String phone) {
+    setState(() => _showPhoneNumber = true);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text('$roleLabel Phone Number'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              name,
+              style: const TextStyle(
+                fontSize: 14,
+                color: AppPalette.textGrey,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: 8),
+            SelectableText(
+              phone,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0F8278),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (phone != 'N/A' && phone.trim().isNotEmpty)
+            TextButton.icon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: phone));
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Phone number copied to clipboard!'),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.copy, size: 18),
+              label: const Text('Copy'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   int get _collectedCount =>
       _checklist.where((item) => item['checked'] == true).length;
+
+  bool get _allMedicinesChecked =>
+      _checklist.isNotEmpty &&
+      _checklist.every((item) => item['checked'] == true);
 
   @override
   Widget build(BuildContext context) {
@@ -191,15 +355,21 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
       );
     }
 
-    final bool isNgoOrder =
-        (_pickup['task_type'] ?? 'donation').toString() == 'ngo_order';
-    final code = (_pickup['code'] ?? '#DON-1').toString();
+    final bool isNgoOrder = _checkIsNgoOrder(_pickup);
+    final code = (_pickup['code'] ?? '#D1').toString();
     final donorName = (_pickup['donor_name'] ?? 'Donor').toString();
-    final donorPhone = (_pickup['donor_phone'] ?? 'N/A').toString();
+    final rawPhone = (_pickup['donor_phone'] ?? '').toString().trim();
+    final donorPhone = rawPhone.isEmpty ? 'N/A' : rawPhone;
     final medicineName = (_pickup['medicine_name'] ?? 'Medicine').toString();
     final quantityText =
         '${_pickup['quantity'] ?? 1} ${_pickup['unit'] ?? 'packs'}';
     final pickupTime = (_pickup['pickup_time'] ?? 'Today').toString();
+    final roleLabel = isNgoOrder ? 'NGO' : 'Donor';
+
+    final LatLng mapCenter = LatLng(
+      (_warehousePoint.latitude + _stopPoint.latitude) / 2,
+      (_warehousePoint.longitude + _stopPoint.longitude) / 2,
+    );
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -212,7 +382,7 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
               Row(
                 children: [
                   InkWell(
-                    onTap: () => Navigator.pop(context),
+                    onTap: () => Navigator.pop(context, true),
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
                       width: 42,
@@ -231,8 +401,8 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                   const SizedBox(width: 14),
                   Text(
                     isNgoOrder
-                        ? 'NGO Order Pickup & Delivery'
-                        : 'Warehouse Drop-off',
+                        ? 'NGO Delivery Details'
+                        : 'Donation Pickup Details',
                     style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
@@ -301,7 +471,7 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                isNgoOrder ? 'NGO' : 'Donor',
+                                roleLabel,
                                 style: const TextStyle(
                                   fontSize: 12,
                                   color: AppPalette.textGrey,
@@ -332,7 +502,9 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                donorPhone,
+                                _showPhoneNumber
+                                    ? donorPhone
+                                    : 'Tap button below',
                                 style: const TextStyle(
                                   fontSize: 14.5,
                                   fontWeight: FontWeight.bold,
@@ -414,7 +586,9 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                           ? (_isReached
                                 ? 'NGO Delivery Location'
                                 : 'Warehouse Pickup Location')
-                          : 'Warehouse Location',
+                          : (_isReached
+                                ? 'Warehouse Drop-off Location'
+                                : 'Donor Pickup Location'),
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -437,37 +611,120 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                         ),
                       ],
                     ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.warehouse_rounded,
+                          size: 15,
+                          color: AppPalette.teal,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            _warehouseLabel,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppPalette.teal,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 12),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(12),
                       child: SizedBox(
-                        height: 190,
+                        height: 210,
                         width: double.infinity,
                         child: FlutterMap(
                           mapController: _mapController,
                           options: MapOptions(
-                            initialCenter: _targetPoint,
-                            initialZoom: 13.5,
+                            initialCenter: mapCenter,
+                            initialZoom: 12.5,
                           ),
                           children: [
                             TileLayer(
                               urlTemplate:
-                                  'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?lang=en',
+                                  'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                               userAgentPackageName:
                                   'com.example.donate_medicines',
                             ),
                             MarkerLayer(
                               markers: [
                                 Marker(
-                                  point: _targetPoint,
-                                  width: 40,
-                                  height: 40,
-                                  child: Icon(
-                                    Icons.location_on,
-                                    color: _isDelivered
-                                        ? Colors.green
-                                        : AppPalette.teal,
-                                    size: 36,
+                                  point: _warehousePoint,
+                                  width: 140,
+                                  height: 64,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: AppPalette.teal,
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          _warehouseLabel,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      Icon(
+                                        Icons.warehouse_rounded,
+                                        color: AppPalette.teal,
+                                        size: 30,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Marker(
+                                  point: _stopPoint,
+                                  width: 120,
+                                  height: 64,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF2563EB),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          roleLabel,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      const Icon(
+                                        Icons.location_on,
+                                        color: Color(0xFF2563EB),
+                                        size: 30,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
@@ -587,11 +844,7 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
               ),
               const SizedBox(height: 18),
               InkWell(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Calling $donorPhone...')),
-                  );
-                },
+                onTap: () => _showPhoneDialog(roleLabel, donorName, donorPhone),
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   padding: const EdgeInsets.symmetric(vertical: 15),
@@ -603,13 +856,15 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const Icon(
-                        Icons.phone_in_talk,
+                        Icons.phone_android_rounded,
                         color: Color(0xFF2E7D32),
                         size: 20,
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        isNgoOrder ? 'Call NGO' : 'Call Donor',
+                        _showPhoneNumber
+                            ? '$roleLabel Phone: $donorPhone'
+                            : 'See Phone Number',
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
@@ -630,7 +885,9 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0F8278),
+                      color: _allMedicinesChecked
+                          ? const Color(0xFF0F8278)
+                          : Colors.grey.shade400,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Center(
@@ -676,11 +933,9 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                                 strokeWidth: 2,
                               ),
                             )
-                          : Text(
-                              isNgoOrder
-                                  ? 'Mark Delivered to NGO'
-                                  : 'Give to Sorter (Warehouse)',
-                              style: const TextStyle(
+                          : const Text(
+                              'Mark Delivered',
+                              style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
                                 color: Colors.white,
@@ -699,31 +954,16 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                     color: const Color(0xFFDFF5E7),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Column(
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text('✅ ', style: TextStyle(fontSize: 16)),
-                          Text(
-                            'Completed!',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF15803D),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
+                      Text('✅ ', style: TextStyle(fontSize: 16)),
                       Text(
-                        isNgoOrder
-                            ? 'Delivered to NGO successfully.'
-                            : 'Given to warehouse (added to Unsorted stock for Sorter).',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF166534),
+                        'Delivered',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF15803D),
                         ),
                       ),
                     ],

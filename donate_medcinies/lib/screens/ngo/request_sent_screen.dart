@@ -2,7 +2,6 @@
 
 import 'package:flutter/material.dart';
 import '../../theme_colors.dart';
-import 'order_tracking_screen.dart';
 
 class RequestSentScreen extends StatelessWidget {
   final String city;
@@ -82,37 +81,6 @@ class RequestSentScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 26),
-
-              // Track Order Button
-              InkWell(
-                onTap: () {
-                  Navigator.pushReplacement(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => OrderTrackingScreen(order: order),
-                    ),
-                  );
-                },
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  decoration: BoxDecoration(
-                    color: AppPalette.teal,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Center(
-                    child: Text(
-                      'Track Order',
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.bold,
-                        color: AppPalette.white,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
 
               // Back to Dashboard Button
               InkWell(

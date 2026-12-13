@@ -129,9 +129,7 @@ class _SorterDashboardState extends State<SorterDashboard> {
   Future<void> _openSortDialog(Map item) async {
     final int receivedQty = int.tryParse('${item['quantity'] ?? 0}') ?? 0;
     final qtyCtrl = TextEditingController(text: '$receivedQty');
-    final formulaCtrl = TextEditingController(
-      text: (item['chemical_formula'] ?? '').toString(),
-    );
+    final String existingFormula = (item['chemical_formula'] ?? '').toString();
     final expiryCtrl = TextEditingController(
       text: _cleanDateText(item['expiry_date']),
     );
@@ -208,13 +206,6 @@ class _SorterDashboardState extends State<SorterDashboard> {
                   ),
                   const SizedBox(height: 12),
                   TextField(
-                    controller: formulaCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Chemical Formula (e.g. C8H9NO2)',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
                     controller: expiryCtrl,
                     decoration: const InputDecoration(
                       labelText: 'Base Expiry Date (YYYY-MM-DD)',
@@ -270,7 +261,7 @@ class _SorterDashboardState extends State<SorterDashboard> {
                     item,
                     'Rejected',
                     receivedQty,
-                    formulaCtrl.text.trim(),
+                    existingFormula,
                     _cleanDateText(expiryCtrl.text.trim()),
                     0,
                   );
@@ -310,7 +301,7 @@ class _SorterDashboardState extends State<SorterDashboard> {
                     item,
                     'Sorted',
                     nextQty,
-                    formulaCtrl.text.trim(),
+                    existingFormula,
                     _cleanDateText(expiryCtrl.text.trim()),
                     selectedExtDays,
                   );
@@ -611,7 +602,7 @@ class _SorterDashboardState extends State<SorterDashboard> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Qty: ${d['quantity']} · Pack: ${d['pack_condition']}${expStr.isNotEmpty ? ' · Exp: $expStr' : ''}',
+                              'Qty: ${d['quantity']}${expStr.isNotEmpty ? ' · Exp: $expStr' : ''}',
                               style: const TextStyle(
                                 fontSize: 13,
                                 color: AppPalette.grey,

@@ -23,7 +23,7 @@ router.get("/rider/portal", async (req, res) => {
         if (rider) {
             const riderId = Number(rider.user_id);
             donRes = await queryDb(
-                "SELECT d.donation_id, d.medicine_name, d.quantity, d.pickup_address, d.pickup_lat, d.pickup_lng, d.notes, d.status, u.full_name AS donor_name, u.phone AS donor_phone FROM dbo.donations d LEFT JOIN dbo.users u ON d.donor_id = u.user_id WHERE d.rider_id = @riderId ORDER BY d.donation_id DESC",
+                "SELECT d.donation_id, d.warehouse_id, d.medicine_name, d.quantity, d.pickup_address, d.pickup_lat, d.pickup_lng, d.notes, d.status, u.full_name AS donor_name, u.phone AS donor_phone FROM dbo.donations d LEFT JOIN dbo.users u ON d.donor_id = u.user_id WHERE d.rider_id = @riderId ORDER BY d.donation_id DESC",
                 { riderId: riderId }
             );
             ordRes = await queryDb(
@@ -32,7 +32,7 @@ router.get("/rider/portal", async (req, res) => {
             );
         } else {
             donRes = await queryDb(
-                "SELECT d.donation_id, d.medicine_name, d.quantity, d.pickup_address, d.pickup_lat, d.pickup_lng, d.notes, d.status, u.full_name AS donor_name, u.phone AS donor_phone FROM dbo.donations d LEFT JOIN dbo.users u ON d.donor_id = u.user_id ORDER BY d.donation_id DESC"
+                "SELECT d.donation_id, d.warehouse_id, d.medicine_name, d.quantity, d.pickup_address, d.pickup_lat, d.pickup_lng, d.notes, d.status, u.full_name AS donor_name, u.phone AS donor_phone FROM dbo.donations d LEFT JOIN dbo.users u ON d.donor_id = u.user_id ORDER BY d.donation_id DESC"
             );
             ordRes = await queryDb(
                 "SELECT o.order_id, o.order_code, o.warehouse_id, o.ngo_name, o.medicines_summary, o.total_quantity, o.delivery_address, o.latitude, o.longitude, o.handover_slot, o.status, u.phone AS ngo_phone FROM dbo.ngo_orders o LEFT JOIN dbo.users u ON o.ngo_user_id = u.user_id ORDER BY o.order_id DESC"
@@ -40,7 +40,7 @@ router.get("/rider/portal", async (req, res) => {
         }
 
         const whRes = await queryDb(
-            "SELECT w.warehouse_id, w.city_id, c.name AS city_name FROM dbo.warehouses w LEFT JOIN dbo.cities c ON w.city_id = c.city_id"
+            "SELECT w.warehouse_id, w.city_id, w.latitude, w.longitude, c.name AS city_name FROM dbo.warehouses w LEFT JOIN dbo.cities c ON w.city_id = c.city_id"
         );
         const warehouses = whRes.recordset || [];
 
@@ -51,15 +51,34 @@ router.get("/rider/portal", async (req, res) => {
         for (let i = 0; i < dons.length; i++) {
             const d = dons[i];
             const st = String(d.status || "").trim().toLowerCase();
+            const isCompleted = st === "delivered" || st === "completed";
             const isPicked =
+                isCompleted ||
                 st === "pickedup" ||
                 st === "picked_up" ||
-                st === "collected" ||
-                st === "delivered" ||
-                st === "completed";
+                st === "collected";
 
-            const donationRow = {
+            let whName = "City Warehouse";
+            let whLat = null;
+            let whLng = null;
+            for (let w = 0; w < warehouses.length; w++) {
+                if (Number(warehouses[w].warehouse_id) === Number(d.warehouse_id || 0)) {
+                    whName = warehouses[w].city_name
+                        ? "Warehouse " + warehouses[w].city_name
+                        : "Warehouse #" + warehouses[w].warehouse_id;
+                    whLat = warehouses[w].latitude;
+                    whLng = warehouses[w].longitude;
+                    break;
+                }
+            }
+
+            if (whName === "City Warehouse" && rider && rider.city_name) {
+                whName = "Warehouse " + rider.city_name;
+            }
+
+            const row = {
                 task_type: "donation",
+                record_id: d.donation_id,
                 donation_id: d.donation_id,
                 code: "#D" + d.donation_id,
                 medicine_name: d.medicine_name || "Medicine",
@@ -67,17 +86,21 @@ router.get("/rider/portal", async (req, res) => {
                 address: d.pickup_address || "",
                 pickup_lat: d.pickup_lat,
                 pickup_lng: d.pickup_lng,
+                warehouse_name: whName,
+                warehouse_address: whName,
+                warehouse_lat: whLat,
+                warehouse_lng: whLng,
                 notes: d.notes || "",
                 donor_name: d.donor_name || "Donor",
                 donor_phone: d.donor_phone || "",
-                status: isPicked ? (st === "delivered" || st === "completed" ? "delivered" : "picked_up") : "assigned",
+                status: isCompleted ? "delivered" : (isPicked ? "picked_up" : "assigned"),
                 raw_status: d.status || "RiderAssigned"
             };
 
-            if (isPicked) {
-                deliveriesList.push(donationRow);
+            if (isCompleted) {
+                deliveriesList.push(row);
             } else {
-                pickupsList.push(donationRow);
+                pickupsList.push(row);
             }
         }
 
@@ -85,25 +108,34 @@ router.get("/rider/portal", async (req, res) => {
         for (let i = 0; i < ords.length; i++) {
             const o = ords[i];
             const st = String(o.status || "").trim().toLowerCase();
+            const isCompleted = st === "delivered" || st === "completed";
             const isPickedFromWarehouse =
+                isCompleted ||
                 st === "picked_up" ||
                 st === "pickedup" ||
-                st === "collected" ||
-                st === "delivered" ||
-                st === "completed";
+                st === "collected";
 
             let whName = "City Warehouse";
+            let whLat = null;
+            let whLng = null;
             for (let w = 0; w < warehouses.length; w++) {
                 if (Number(warehouses[w].warehouse_id) === Number(o.warehouse_id || 0)) {
                     whName = warehouses[w].city_name
-                        ? warehouses[w].city_name + " Warehouse"
+                        ? "Warehouse " + warehouses[w].city_name
                         : "Warehouse #" + warehouses[w].warehouse_id;
+                    whLat = warehouses[w].latitude;
+                    whLng = warehouses[w].longitude;
                     break;
                 }
             }
 
-            const ngoOrderRow = {
+            if (whName === "City Warehouse" && rider && rider.city_name) {
+                whName = "Warehouse " + rider.city_name;
+            }
+
+            const row = {
                 task_type: "ngo_order",
+                record_id: o.order_id,
                 order_id: o.order_id,
                 code: o.order_code || "#NGO-" + o.order_id,
                 medicine_name: o.medicines_summary || "Medicine Request",
@@ -111,22 +143,22 @@ router.get("/rider/portal", async (req, res) => {
                 address: o.delivery_address || "",
                 warehouse_name: whName,
                 warehouse_address: whName,
+                warehouse_lat: whLat,
+                warehouse_lng: whLng,
                 pickup_lat: o.latitude,
                 pickup_lng: o.longitude,
                 pickup_time: o.handover_slot || "Today",
                 notes: "",
                 donor_name: o.ngo_name || "NGO",
                 donor_phone: o.ngo_phone || "",
-                status: isPickedFromWarehouse
-                    ? (st === "delivered" || st === "completed" ? "delivered" : "picked_up")
-                    : "assigned",
+                status: isCompleted ? "delivered" : (isPickedFromWarehouse ? "picked_up" : "assigned"),
                 raw_status: o.status || "en_route"
             };
 
-            if (isPickedFromWarehouse) {
-                deliveriesList.push(ngoOrderRow);
+            if (isCompleted) {
+                deliveriesList.push(row);
             } else {
-                pickupsList.push(ngoOrderRow);
+                pickupsList.push(row);
             }
         }
 

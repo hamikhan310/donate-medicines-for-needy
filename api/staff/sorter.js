@@ -48,6 +48,21 @@ function makeSqlDate(rawExpiry, extDays) {
     return `${y}-${mo}-${da}`;
 }
 
+async function refreshTotalMeds(whId, medId) {
+    if (!whId || !medId) {
+        return;
+    }
+    const sumRes = await queryDb(
+        "SELECT COALESCE(SUM(quantity), 0) AS total_qty FROM dbo.inventory WHERE warehouse_id = @whId AND medicine_id = @medId AND LOWER(status) = 'sorted'",
+        { whId: Number(whId), medId: Number(medId) }
+    );
+    const totalQty = Number(sumRes.recordset[0]?.total_qty || 0);
+    await queryDb(
+        "UPDATE dbo.inventory SET total_meds = @totalQty WHERE warehouse_id = @whId AND medicine_id = @medId",
+        { totalQty: totalQty, whId: Number(whId), medId: Number(medId) }
+    );
+}
+
 router.get("/staff/sorter/:email", async (req, res) => {
     const email = String(req.params.email || "").trim().toLowerCase();
 
@@ -80,7 +95,7 @@ router.get("/staff/sorter/:email", async (req, res) => {
         }
 
         const invRes = await queryDb(
-            "SELECT i.inventory_id, i.warehouse_id, i.medicine_id, i.source_item_id, i.medicine_name, i.chemical_formula, i.quantity, i.expiry_date, i.status, m.name AS med_name, m.shelf_life_months FROM dbo.inventory i LEFT JOIN dbo.medicines m ON i.medicine_id = m.medicine_id ORDER BY i.inventory_id DESC"
+            "SELECT i.inventory_id, i.warehouse_id, i.medicine_id, i.source_item_id, i.medicine_name, i.chemical_formula, i.quantity, i.total_meds, i.expiry_date, i.status, m.name AS med_name, m.chemical_formula AS med_formula, m.shelf_life_months FROM dbo.inventory i LEFT JOIN dbo.medicines m ON i.medicine_id = m.medicine_id ORDER BY i.inventory_id DESC"
         );
 
         const toSort = [];
@@ -95,8 +110,10 @@ router.get("/staff/sorter/:email", async (req, res) => {
 
             const st = String(r.status || "").trim().toLowerCase();
             const qty = Number(r.quantity || 0);
+            const totalMeds = Number(r.total_meds || qty);
             const months = Number(r.shelf_life_months || 0);
             const medName = String(r.medicine_name || r.med_name || "Medicine").trim();
+            const formula = String(r.chemical_formula || r.med_formula || "").trim();
 
             if (medName.includes(",")) {
                 continue;
@@ -108,9 +125,9 @@ router.get("/staff/sorter/:email", async (req, res) => {
                 code: "#INV-" + r.inventory_id,
                 medicine_name: medName,
                 quantity: qty,
+                total_meds: totalMeds,
                 expiry_date: cleanDate(r.expiry_date),
-                pack_condition: "Sealed",
-                chemical_formula: r.chemical_formula || "",
+                chemical_formula: formula,
                 shelf_life_months: months,
                 max_extension_days: months * 30,
                 can_extend: months > 0,
@@ -140,7 +157,7 @@ router.get("/staff/sorter/:email", async (req, res) => {
 router.post("/staff/sorter/mark-sorted", async (req, res) => {
     const invId = Number(req.body.inventory_id || 0);
     const qty = Number(req.body.quantity || 0);
-    const formula = String(req.body.chemical_formula || "").trim();
+    const reqFormula = String(req.body.chemical_formula || "").trim();
     const expiry = String(req.body.expiry_date || "").trim();
     const extDays = Number(req.body.extension_days || 0);
     const action = String(req.body.status || "Sorted").trim().toLowerCase();
@@ -150,25 +167,51 @@ router.post("/staff/sorter/mark-sorted", async (req, res) => {
             return res.status(400).json({ success: false, message: "inventory_id is required." });
         }
 
+        const curRes = await queryDb(
+            "SELECT TOP 1 warehouse_id, medicine_id FROM dbo.inventory WHERE inventory_id = @invId",
+            { invId: invId }
+        );
+
+        if (curRes.recordset.length === 0) {
+            return res.status(404).json({ success: false, message: "Inventory item not found." });
+        }
+
+        const whId = Number(curRes.recordset[0].warehouse_id || 0);
+        const medId = Number(curRes.recordset[0].medicine_id || req.body.medicine_id || 0);
+
         if (action === "rejected") {
             await queryDb(
                 "UPDATE dbo.inventory SET status = 'rejected', quantity = 0 WHERE inventory_id = @invId",
                 { invId: invId }
             );
+            await refreshTotalMeds(whId, medId);
             return res.status(200).json({ success: true, message: "Item rejected." });
         }
 
         const finalExpiry = makeSqlDate(expiry, extDays);
+
+        let medFormula = reqFormula;
+        if (medId > 0) {
+            const medRes = await queryDb(
+                "SELECT TOP 1 chemical_formula FROM dbo.medicines WHERE medicine_id = @medId",
+                { medId: medId }
+            );
+            if (medRes.recordset.length > 0 && medRes.recordset[0].chemical_formula) {
+                medFormula = String(medRes.recordset[0].chemical_formula).trim();
+            }
+        }
 
         await queryDb(
             "UPDATE dbo.inventory SET status = 'sorted', quantity = @qty, expiry_date = @exp, chemical_formula = @formula WHERE inventory_id = @invId",
             {
                 qty: qty,
                 exp: finalExpiry,
-                formula: formula || null,
+                formula: medFormula || null,
                 invId: invId
             }
         );
+
+        await refreshTotalMeds(whId, medId);
 
         return res.status(200).json({ success: true, message: "Medicine marked as sorted!" });
     } catch (err) {

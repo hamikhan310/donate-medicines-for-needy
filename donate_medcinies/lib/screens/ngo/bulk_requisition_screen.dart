@@ -31,7 +31,7 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
   bool isResolvingAddress = false;
   bool isFetchingLiveLocation = false;
 
-  final List<String> units = ['units', 'strips', 'boxes', 'bottles'];
+  final List<String> units = ['units'];
 
   final reasonController = TextEditingController();
   final MapController _mapController = MapController();
@@ -271,7 +271,7 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
 
     final searchCtrl = TextEditingController();
     Map<String, dynamic>? selectedMed;
-    String chosenUnit = 'units';
+    const String chosenUnit = 'units';
     final qtyCtrl = TextEditingController(text: '10');
 
     showModalBottomSheet(
@@ -403,23 +403,15 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: chosenUnit,
+                        child: InputDecorator(
                           decoration: const InputDecoration(
                             labelText: 'Unit',
                             border: OutlineInputBorder(),
                           ),
-                          items: units
-                              .map(
-                                (u) =>
-                                    DropdownMenuItem(value: u, child: Text(u)),
-                              )
-                              .toList(),
-                          onChanged: (val) {
-                            if (val != null) {
-                              setModalState(() => chosenUnit = val);
-                            }
-                          },
+                          child: const Text(
+                            'units',
+                            style: TextStyle(fontSize: 15),
+                          ),
                         ),
                       ),
                     ],
@@ -512,7 +504,7 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
 
     setState(() => isSubmitting = true);
     final medsSummary = requisitionItems
-        .map((i) => '${i['medicine_name']} (${i['quantity']} ${i['unit']})')
+        .map((i) => '${i['medicine_name']} (${i['quantity']} units)')
         .join(', ');
 
     try {
@@ -751,7 +743,7 @@ class _BulkRequisitionScreenState extends State<BulkRequisitionScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '${requisitionItems[i]['category_name']} • ${requisitionItems[i]['quantity']} ${requisitionItems[i]['unit']}',
+                                '${requisitionItems[i]['category_name']} • ${requisitionItems[i]['quantity']} units',
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   color: AppPalette.grey,

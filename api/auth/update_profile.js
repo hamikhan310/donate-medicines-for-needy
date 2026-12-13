@@ -83,6 +83,7 @@ router.post("/profile/update", async (req, res) => {
     const fullName = String(req.body.full_name || "").trim();
     const newEmail = String(req.body.email || "").trim().toLowerCase();
     const phone = String(req.body.phone_number || req.body.phone || "").trim();
+    const provinceName = String(req.body.province_name || "").trim().toLowerCase();
     const cityName = String(req.body.city_name || "").trim().toLowerCase();
     const address = String(req.body.address || "").trim();
     const registrationNo = String(
@@ -105,10 +106,12 @@ router.post("/profile/update", async (req, res) => {
     }
 
     try {
-        if (!currentEmail) {
+        const lookupEmail = currentEmail || newEmail;
+
+        if (!lookupEmail) {
             return res.status(400).json({
                 success: false,
-                message: "Current session email is required."
+                message: "Email is required."
             });
         }
 
@@ -120,11 +123,23 @@ router.post("/profile/update", async (req, res) => {
         }
 
         const userRes = await queryDb(
-            `SELECT TOP 1 u.user_id, u.password_hash, u.city_id, u.address, u.latitude, u.longitude, r.role_name
+            `SELECT TOP 1
+                u.user_id,
+                u.password_hash,
+                u.full_name,
+                u.phone,
+                u.city_id,
+                u.address,
+                u.latitude,
+                u.longitude,
+                c.name AS existing_city_name,
+                c.province_name AS existing_province_name,
+                r.role_name
              FROM dbo.users u
+             LEFT JOIN dbo.cities c ON u.city_id = c.city_id
              LEFT JOIN dbo.roles r ON u.role_id = r.role_id
-             WHERE LOWER(u.email) = @currentEmail`,
-            { currentEmail: currentEmail }
+             WHERE LOWER(u.email) = @lookupEmail`,
+            { lookupEmail: lookupEmail }
         );
 
         if (userRes.recordset.length === 0) {
@@ -144,22 +159,26 @@ router.post("/profile/update", async (req, res) => {
 
         const userId = Number(existingUser.user_id);
         const roleName = String(existingUser.role_name || "").trim().toLowerCase();
+        const isManager = roleName === "manager" || roleName === "warehouse manager";
+        const targetEmail = newEmail || lookupEmail;
 
-        if (!fullName) {
-            return res.status(400).json({
-                success: false,
-                message: "Full name is required."
-            });
-        }
-
-        if (!GMAIL_REGEX.test(newEmail)) {
+        if (!GMAIL_REGEX.test(targetEmail)) {
             return res.status(400).json({
                 success: false,
                 message: "Email must use letters, numbers, _ or . before @gmail.com."
             });
         }
 
-        if (!PHONE_REGEX.test(phone)) {
+        const finalFullName = fullName || String(existingUser.full_name || "").trim();
+        if (!finalFullName) {
+            return res.status(400).json({
+                success: false,
+                message: "Full name is missing on account."
+            });
+        }
+
+        const finalPhone = phone || String(existingUser.phone || "").trim();
+        if (finalPhone && !PHONE_REGEX.test(finalPhone)) {
             return res.status(400).json({
                 success: false,
                 message: "Phone number must be 11 digits and start with 03."
@@ -168,7 +187,7 @@ router.post("/profile/update", async (req, res) => {
 
         const emailDup = await queryDb(
             "SELECT user_id FROM dbo.users WHERE LOWER(email) = @email AND user_id <> @userId",
-            { email: newEmail, userId: userId }
+            { email: targetEmail, userId: userId }
         );
         if (emailDup.recordset.length > 0) {
             return res.status(400).json({
@@ -177,30 +196,59 @@ router.post("/profile/update", async (req, res) => {
             });
         }
 
-        const phoneDup = await queryDb(
-            "SELECT user_id FROM dbo.users WHERE phone = @phone AND user_id <> @userId",
-            { phone: phone, userId: userId }
-        );
-        if (phoneDup.recordset.length > 0) {
-            return res.status(400).json({
-                success: false,
-                message: "Phone already exists."
-            });
-        }
-
-        let cityId = existingUser.city_id;
-        if (cityName) {
-            const cityResult = await queryDb(
-                "SELECT TOP 1 city_id FROM dbo.cities WHERE LOWER(name) = @cityName",
-                { cityName: cityName }
+        if (finalPhone) {
+            const phoneDup = await queryDb(
+                "SELECT user_id FROM dbo.users WHERE phone = @phone AND user_id <> @userId",
+                { phone: finalPhone, userId: userId }
             );
-            if (cityResult.recordset.length === 0) {
+            if (phoneDup.recordset.length > 0) {
                 return res.status(400).json({
                     success: false,
-                    message: "Selected city not found."
+                    message: "Phone already exists."
                 });
             }
+        }
+
+        // Managers cannot change their assigned province or city; other roles keep existing when blank
+        let cityId = existingUser.city_id;
+        let finalProvince = String(existingUser.existing_province_name || "").trim();
+        let finalCity = String(existingUser.existing_city_name || "").trim();
+
+        if (!isManager && (cityName || provinceName)) {
+            const targetCityQuery = cityName || finalCity.toLowerCase();
+            const targetProvQuery = provinceName || finalProvince.toLowerCase();
+
+            let cityResult;
+            if (targetCityQuery && targetProvQuery) {
+                cityResult = await queryDb(
+                    "SELECT TOP 1 city_id, name, province_name FROM dbo.cities WHERE LOWER(name) = @cityName AND LOWER(province_name) = @provName",
+                    { cityName: targetCityQuery, provName: targetProvQuery }
+                );
+            }
+            if (!cityResult || cityResult.recordset.length === 0) {
+                if (targetCityQuery) {
+                    cityResult = await queryDb(
+                        "SELECT TOP 1 city_id, name, province_name FROM dbo.cities WHERE LOWER(name) = @cityName",
+                        { cityName: targetCityQuery }
+                    );
+                } else {
+                    cityResult = await queryDb(
+                        "SELECT TOP 1 city_id, name, province_name FROM dbo.cities WHERE LOWER(province_name) = @provName",
+                        { provName: targetProvQuery }
+                    );
+                }
+            }
+
+            if (!cityResult || cityResult.recordset.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Selected province or city not found."
+                });
+            }
+
             cityId = cityResult.recordset[0].city_id;
+            finalCity = String(cityResult.recordset[0].name || "").trim();
+            finalProvince = String(cityResult.recordset[0].province_name || "").trim();
 
             const whResult = await queryDb(
                 "SELECT TOP 1 warehouse_id FROM dbo.warehouses WHERE city_id = @cityId",
@@ -224,21 +272,6 @@ router.post("/profile/update", async (req, res) => {
                 ? longitude
                 : existingUser.longitude;
 
-        const requiresLocation = roleName === "donor" || roleName === "ngo";
-        if (
-            requiresLocation &&
-            (!finalAddress ||
-                finalLat === null ||
-                finalLng === null ||
-                Number.isNaN(Number(finalLat)) ||
-                Number.isNaN(Number(finalLng)))
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: `${roleName === "ngo" ? "NGO" : "Donor"} must pick location from map or use current address.`
-            });
-        }
-
         await queryDb(
             `UPDATE dbo.users
              SET full_name = @fullName,
@@ -256,9 +289,9 @@ router.post("/profile/update", async (req, res) => {
              WHERE user_id = @userId`,
             {
                 userId: userId,
-                fullName: fullName,
-                email: newEmail,
-                phone: phone,
+                fullName: finalFullName,
+                email: targetEmail,
+                phone: finalPhone || null,
                 cityId: cityId,
                 address: finalAddress,
                 latitude: finalLat,
@@ -275,7 +308,11 @@ router.post("/profile/update", async (req, res) => {
         return res.status(200).json({
             success: true,
             message: "Profile updated successfully!",
-            email: newEmail,
+            email: targetEmail,
+            full_name: finalFullName,
+            phone: finalPhone,
+            province_name: finalProvince,
+            city_name: finalCity,
             address: finalAddress,
             latitude: finalLat,
             longitude: finalLng

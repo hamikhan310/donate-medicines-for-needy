@@ -374,7 +374,7 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'Condition: ${item['pack_condition'] ?? 'Sealed'} • Exp: ${item['expiry_date'] ?? 'N/A'}',
+                                'Exp: ${item['expiry_date'] ?? 'N/A'}',
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   color: Colors.grey,

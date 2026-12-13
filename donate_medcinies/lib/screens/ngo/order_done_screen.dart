@@ -3,28 +3,44 @@
 import 'package:flutter/material.dart';
 import '../../theme_colors.dart';
 
-
 class OrderTrackingScreen extends StatelessWidget {
-  
   final Map order;
 
   const OrderTrackingScreen({super.key, required this.order});
 
   int _resolveStepIndex(String rawStatus) {
     final s = rawStatus.trim().toLowerCase();
-    if (s == 'delivered') return 3;
-    if (s == 'riderassigned' || s == 'in transit' || s == 'en route') return 2;
-    if (s == 'dispatched' || s == 'van prepared' || s == 'packed') return 1;
+    if (s == 'delivered' || s == 'completed') return 3;
+    if (s == 'riderassigned' ||
+        s == 'in transit' ||
+        s == 'en route' ||
+        s == 'en_route') {
+      return 2;
+    }
+    if (s == 'stock_verified' ||
+        s == 'van_prepared' ||
+        s == 'dispatched' ||
+        s == 'van prepared' ||
+        s == 'packed') {
+      return 1;
+    }
     return 0;
   }
 
   String _formatStatusLabel(String rawStatus) {
     final s = rawStatus.trim().toLowerCase();
-    if (s == 'delivered') return 'Delivered';
-    if (s == 'riderassigned' || s == 'in transit' || s == 'en route') {
+    if (s == 'delivered' || s == 'completed') return 'Delivered';
+    if (s == 'riderassigned' ||
+        s == 'in transit' ||
+        s == 'en route' ||
+        s == 'en_route') {
       return 'Rider En Route';
     }
-    if (s == 'dispatched' || s == 'van prepared' || s == 'packed') {
+    if (s == 'stock_verified' ||
+        s == 'van_prepared' ||
+        s == 'dispatched' ||
+        s == 'van prepared' ||
+        s == 'packed') {
       return 'Dispatched';
     }
     if (s == 'rejected') return 'Rejected';
@@ -36,7 +52,7 @@ class OrderTrackingScreen extends StatelessWidget {
     final code = (order['order_code'] ?? '#NGO204').toString();
     final ngoName = (order['ngo_name'] ?? 'ABC Welfare Trust').toString();
     final city = (order['city'] ?? '').toString().trim();
-    final rawStatus = (order['status'] ?? 'PendingDispatch').toString();
+    final rawStatus = (order['status'] ?? 'pending').toString();
     final displayStatus = _formatStatusLabel(rawStatus);
     final currentStep = _resolveStepIndex(rawStatus);
     final deliveryAddress = (order['delivery_address'] ?? '').toString().trim();
@@ -60,7 +76,6 @@ class OrderTrackingScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Header
               Row(
                 children: [
                   InkWell(
@@ -92,8 +107,6 @@ class OrderTrackingScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 18),
-
-              // Card 1: Order Header & Requested Medicines
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -173,8 +186,6 @@ class OrderTrackingScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16),
-
-              // Card 2: Order Progress Tracker (NGO-facing only)
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
@@ -225,8 +236,6 @@ class OrderTrackingScreen extends StatelessWidget {
                   ],
                 ),
               ),
-
-              // Card 3: NGO Delivery Info (Only NGO's own submission info)
               if (deliveryAddress.isNotEmpty || reason.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 Container(
