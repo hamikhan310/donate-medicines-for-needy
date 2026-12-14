@@ -26,7 +26,8 @@ class DeliveriesScreen extends StatelessWidget {
   }
 
   Future<void> _showDeliveryPopup(BuildContext context, Map item) async {
-    final bool isDelivered = item['status'] == 'delivered';
+    final bool isDelivered =
+        (item['status'] ?? '').toString().trim().toLowerCase() == 'delivered';
     final bool isNgo = (item['task_type'] ?? 'donation') == 'ngo_order';
     final String code = (item['code'] ?? '#DON').toString();
     final String medicineName = (item['medicine_name'] ?? 'Medicine')
@@ -38,8 +39,9 @@ class DeliveriesScreen extends StatelessWidget {
         .toString();
     final String warehouseAddress =
         (item['warehouse_address'] ?? item['city'] ?? 'N/A').toString();
-    final String statusText =
-        (item['raw_status'] ?? item['status'] ?? 'Pending').toString();
+    final String statusText = isDelivered
+        ? 'delivered'
+        : (item['raw_status'] ?? item['status'] ?? 'picked_up').toString();
     final String qtyText =
         '${item['quantity'] ?? 0} ${item['unit'] ?? 'units'}';
     final String timeText = (item['pickup_time'] ?? 'Today').toString();
@@ -225,7 +227,12 @@ class DeliveriesScreen extends StatelessWidget {
                     itemCount: deliveries.length,
                     itemBuilder: (context, index) {
                       final item = Map.from(deliveries[index]);
-                      final bool isDelivered = item['status'] == 'delivered';
+                      final bool isDelivered =
+                          (item['status'] ?? '')
+                              .toString()
+                              .trim()
+                              .toLowerCase() ==
+                          'delivered';
                       final bool isNgo =
                           (item['task_type'] ?? 'donation') == 'ngo_order';
 

@@ -119,6 +119,7 @@ router.get("/manager/donations/:email", async (req, res) => {
 
             donations.push({
                 donation_id: d.donation_id,
+                donor_id: Number(d.donor_id || 0),
                 medicine_name: d.medicine_name || "Medicine",
                 quantity: Number(d.quantity || 0),
                 donor_name: d.donor_name || "Donor",
@@ -172,25 +173,38 @@ router.get("/manager/active-riders/:email", async (req, res) => {
 });
 
 router.post("/manager/donation-action", async (req, res) => {
-    const donationId = Number(req.body.donation_id || 0);
+    const rawIds = Array.isArray(req.body.donation_ids) && req.body.donation_ids.length > 0
+        ? req.body.donation_ids
+        : [req.body.donation_id];
+
+    const donationIds = rawIds
+        .map((id) => Number(id || 0))
+        .filter((id) => id > 0);
+
     const action = String(req.body.action || "").trim().toLowerCase();
     const riderId = Number(req.body.rider_id || 0);
 
-    if (!donationId) {
+    if (donationIds.length === 0) {
         return res.status(400).json({ success: false, message: "donation_id is required." });
     }
 
     try {
-        const donRes = await queryDb(
-            "SELECT TOP 1 donation_id, status FROM dbo.donations WHERE donation_id = @id",
-            { id: donationId }
-        );
-        if (donRes.recordset.length === 0) {
-            return res.status(404).json({ success: false, message: "Donation not found." });
+        const pendingIds = [];
+
+        for (const id of donationIds) {
+            const donRes = await queryDb(
+                "SELECT TOP 1 donation_id, status FROM dbo.donations WHERE donation_id = @id",
+                { id }
+            );
+            if (donRes.recordset.length > 0) {
+                const st = String(donRes.recordset[0].status || "").trim().toLowerCase();
+                if (st === "pending" || st === "") {
+                    pendingIds.push(Number(donRes.recordset[0].donation_id));
+                }
+            }
         }
 
-        const current = String(donRes.recordset[0].status || "").trim().toLowerCase();
-        if (current !== "pending" && current !== "") {
+        if (pendingIds.length === 0) {
             return res.status(400).json({
                 success: false,
                 message: "This donation has already been processed."
@@ -198,11 +212,18 @@ router.post("/manager/donation-action", async (req, res) => {
         }
 
         if (action === "rejected" || action === "reject") {
-            await queryDb(
-                "UPDATE dbo.donations SET status = 'rejected' WHERE donation_id = @id",
-                { id: donationId }
-            );
-            return res.status(200).json({ success: true, message: "Donation rejected." });
+            for (const id of pendingIds) {
+                await queryDb(
+                    "UPDATE dbo.donations SET status = 'rejected' WHERE donation_id = @id",
+                    { id }
+                );
+            }
+            return res.status(200).json({
+                success: true,
+                message: pendingIds.length > 1
+                    ? `${pendingIds.length} donations rejected.`
+                    : "Donation rejected."
+            });
         }
 
         if (action === "approved" || action === "approve" || action === "assign") {
@@ -232,17 +253,24 @@ router.post("/manager/donation-action", async (req, res) => {
                 });
             }
 
-            await queryDb(
-                "UPDATE dbo.donations SET rider_id = @rid, status = 'RiderAssigned' WHERE donation_id = @id",
-                { rid: riderId, id: donationId }
-            );
+            for (const id of pendingIds) {
+                await queryDb(
+                    "UPDATE dbo.donations SET rider_id = @rid, status = 'RiderAssigned' WHERE donation_id = @id",
+                    { rid: riderId, id }
+                );
+            }
+
             await queryDb(
                 "UPDATE dbo.users SET is_available = 0 WHERE user_id = @rid",
                 { rid: riderId }
             );
+
             return res.status(200).json({
                 success: true,
-                message: "Donation accepted and rider assigned!"
+                assigned_count: pendingIds.length,
+                message: pendingIds.length > 1
+                    ? `Donation accepted and rider assigned to ${pendingIds.length} orders from this donor!`
+                    : "Donation accepted and rider assigned!"
             });
         }
 

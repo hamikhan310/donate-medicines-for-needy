@@ -61,12 +61,89 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
     }
   }
 
+  String _donorGroupKey(Map<String, dynamic> d) {
+    final int donorId = int.tryParse(d['donor_id']?.toString() ?? '0') ?? 0;
+    if (donorId > 0) {
+      return 'id_$donorId';
+    }
+    final name = (d['donor_name'] ?? 'donor')
+        .toString()
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final addr = (d['pickup_address'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    return 'name_${name}__addr_$addr';
+  }
+
+  List<Map<String, dynamic>> _buildGroupedDonations() {
+    final List<Map<String, dynamic>> result = [];
+    final Map<String, int> pendingGroupIndex = {};
+
+    for (final raw in _donations) {
+      final item = Map<String, dynamic>.from(raw as Map);
+      final String status = (item['status'] ?? 'Pending')
+          .toString()
+          .trim()
+          .toLowerCase();
+      final int donId =
+          int.tryParse(item['donation_id']?.toString() ?? '0') ?? 0;
+      final int qty = int.tryParse(item['quantity']?.toString() ?? '0') ?? 0;
+
+      if (status != 'pending') {
+        item['donation_ids'] = donId > 0 ? <int>[donId] : <int>[];
+        item['grouped_items'] = <Map<String, dynamic>>[item];
+        result.add(item);
+        continue;
+      }
+
+      final key = _donorGroupKey(item);
+      if (!pendingGroupIndex.containsKey(key)) {
+        pendingGroupIndex[key] = result.length;
+        result.add(<String, dynamic>{
+          ...item,
+          'donation_ids': donId > 0 ? <int>[donId] : <int>[],
+          'grouped_items': <Map<String, dynamic>>[item],
+          'total_quantity': qty,
+        });
+      } else {
+        final target = result[pendingGroupIndex[key]!];
+        final List<int> ids = List<int>.from(target['donation_ids'] ?? []);
+        if (donId > 0 && !ids.contains(donId)) {
+          ids.add(donId);
+        }
+        target['donation_ids'] = ids;
+
+        final List<Map<String, dynamic>> groupedItems =
+            List<Map<String, dynamic>>.from(target['grouped_items'] ?? []);
+        groupedItems.add(item);
+        target['grouped_items'] = groupedItems;
+
+        target['total_quantity'] =
+            (int.tryParse(target['total_quantity']?.toString() ?? '0') ?? 0) +
+            qty;
+        target['quantity'] = target['total_quantity'];
+
+        final existingMeds = (target['medicine_name'] ?? '').toString();
+        final newMed = (item['medicine_name'] ?? 'Medicine').toString();
+        if (!existingMeds.toLowerCase().contains(newMed.toLowerCase())) {
+          target['medicine_name'] = '$existingMeds, $newMed';
+        }
+      }
+    }
+
+    return result;
+  }
+
   Future<void> _submitAction({
-    required int donationId,
+    required List<int> donationIds,
     required String action,
     int? riderId,
   }) async {
-    if (_isSubmitting) return;
+    if (_isSubmitting || donationIds.isEmpty) return;
     setState(() => _isSubmitting = true);
 
     try {
@@ -74,7 +151,8 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
         Uri.parse('$baseUrl/api/manager/donation-action'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
-          'donation_id': donationId,
+          'donation_id': donationIds.first,
+          'donation_ids': donationIds,
           'action': action,
           'rider_id': riderId,
           'manager_email': UserSession.loggedInEmail ?? '',
@@ -86,7 +164,7 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
       if (res.statusCode == 200 && data['success'] == true) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(data['message'] ?? 'Updated!'),
+            content: Text((data['message'] ?? 'Updated!').toString()),
             backgroundColor: action == 'approved'
                 ? AppPalette.teal
                 : Colors.red,
@@ -96,7 +174,7 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(data['message'] ?? 'Action failed.'),
+            content: Text((data['message'] ?? 'Action failed.').toString()),
             backgroundColor: Colors.red,
           ),
         );
@@ -108,7 +186,7 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
     }
   }
 
-  void _openAssignRiderSheet(Map<String, dynamic> donation) {
+  void _openAssignRiderSheet(Map<String, dynamic> groupItem) {
     if (_activeRiders.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -121,6 +199,17 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
       return;
     }
 
+    final List<int> targetDonationIds = List<int>.from(
+      groupItem['donation_ids'] ?? [],
+    );
+    if (targetDonationIds.isEmpty) {
+      final fallbackId =
+          int.tryParse(groupItem['donation_id']?.toString() ?? '0') ?? 0;
+      if (fallbackId > 0) targetDonationIds.add(fallbackId);
+    }
+
+    final List<Map<String, dynamic>> groupedItems =
+        List<Map<String, dynamic>>.from(groupItem['grouped_items'] ?? []);
     int? selectedRiderId = _activeRiders.first['user_id'];
 
     showModalBottomSheet(
@@ -139,7 +228,9 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Assign Active Rider — ${donation['medicine_name']}',
+                  targetDonationIds.length > 1
+                      ? 'Assign 1 Rider to ${targetDonationIds.length} Orders (${groupItem['donor_name'] ?? 'Donor'})'
+                      : 'Assign Active Rider — ${groupItem['medicine_name']}',
                   style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.bold,
@@ -148,9 +239,36 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Pickup: ${donation['pickup_address'] ?? 'Donor Location'}',
+                  'Pickup: ${groupItem['pickup_address'] ?? 'Donor Location'}',
                   style: const TextStyle(fontSize: 13, color: Colors.grey),
                 ),
+                if (groupedItems.length > 1) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0FAF8),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: groupedItems.map((sub) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            '• #D${sub['donation_id']}: ${sub['medicine_name'] ?? 'Medicine'} (${sub['quantity'] ?? 0} units)',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF1F2226),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 const Text(
                   'Select Active City Rider',
@@ -206,14 +324,15 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      rider['full_name'] ?? 'Rider',
+                                      (rider['full_name'] ?? 'Rider')
+                                          .toString(),
                                       style: const TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 14.5,
                                       ),
                                     ),
                                     Text(
-                                      rider['phone'] ?? '',
+                                      (rider['phone'] ?? '').toString(),
                                       style: const TextStyle(
                                         fontSize: 12.5,
                                         color: Colors.grey,
@@ -243,7 +362,7 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                         : () {
                             Navigator.pop(ctx);
                             _submitAction(
-                              donationId: donation['donation_id'],
+                              donationIds: targetDonationIds,
                               action: 'approved',
                               riderId: selectedRiderId,
                             );
@@ -256,9 +375,11 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    child: const Text(
-                      'Confirm & Assign Pickup',
-                      style: TextStyle(
+                    child: Text(
+                      targetDonationIds.length > 1
+                          ? 'Confirm & Assign 1 Rider to All ${targetDonationIds.length} Orders'
+                          : 'Confirm & Assign Pickup',
+                      style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
                       ),
@@ -275,6 +396,8 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final groupedDonations = _buildGroupedDonations();
+
     return Scaffold(
       backgroundColor: const Color(0xFFF7F9FA),
       appBar: AppBar(
@@ -287,7 +410,7 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
           ? Center(child: CircularProgressIndicator(color: AppPalette.teal))
           : RefreshIndicator(
               onRefresh: _loadData,
-              child: _donations.isEmpty
+              child: groupedDonations.isEmpty
                   ? ListView(
                       children: const [
                         SizedBox(height: 120),
@@ -301,13 +424,21 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                     )
                   : ListView.builder(
                       padding: const EdgeInsets.all(16),
-                      itemCount: _donations.length,
+                      itemCount: groupedDonations.length,
                       itemBuilder: (context, index) {
-                        final item = _donations[index];
+                        final item = groupedDonations[index];
                         final String status = (item['status'] ?? 'Pending')
                             .toString();
                         final bool isPending =
                             status.trim().toLowerCase() == 'pending';
+                        final List<int> donationIds = List<int>.from(
+                          item['donation_ids'] ?? [],
+                        );
+                        final List<Map<String, dynamic>> groupedItems =
+                            List<Map<String, dynamic>>.from(
+                              item['grouped_items'] ?? [],
+                            );
+                        final bool isCombined = groupedItems.length > 1;
 
                         return Container(
                           margin: const EdgeInsets.only(bottom: 14),
@@ -315,6 +446,9 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(14),
+                            border: isCombined
+                                ? Border.all(color: AppPalette.teal, width: 1.4)
+                                : null,
                             boxShadow: [
                               BoxShadow(
                                 color: Colors.black.withValues(alpha: 0.03),
@@ -332,7 +466,11 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      item['medicine_name'] ?? 'Medicine',
+                                      isCombined
+                                          ? '${item['donor_name'] ?? 'Donor'} (${groupedItems.length} Donations Combined)'
+                                          : (item['medicine_name'] ??
+                                                    'Medicine')
+                                                .toString(),
                                       style: const TextStyle(
                                         fontSize: 16,
                                         fontWeight: FontWeight.bold,
@@ -366,20 +504,51 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'Donor: ${item['donor_name'] ?? 'Donor'} • Qty: ${item['quantity'] ?? 0}',
+                                'Donor: ${item['donor_name'] ?? 'Donor'} • Total Qty: ${item['quantity'] ?? 0}',
                                 style: const TextStyle(
                                   fontSize: 13.5,
                                   color: Colors.black87,
                                 ),
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Exp: ${item['expiry_date'] ?? 'N/A'}',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: Colors.grey,
+                              if (isCombined) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF0FAF8),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: groupedItems.map((sub) {
+                                      return Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 4,
+                                        ),
+                                        child: Text(
+                                          '• #D${sub['donation_id']}: ${sub['medicine_name'] ?? 'Medicine'} — ${sub['quantity'] ?? 0} units (Exp: ${sub['expiry_date'] ?? 'N/A'})',
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: Color(0xFF1F2226),
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
                                 ),
-                              ),
+                              ] else ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Exp: ${item['expiry_date'] ?? 'N/A'}',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: Colors.grey,
+                                  ),
+                                ),
+                              ],
                               if ((item['pickup_address'] ?? '')
                                   .toString()
                                   .isNotEmpty) ...[
@@ -419,10 +588,12 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                                   children: [
                                     Expanded(
                                       child: OutlinedButton(
-                                        onPressed: () => _submitAction(
-                                          donationId: item['donation_id'],
-                                          action: 'rejected',
-                                        ),
+                                        onPressed: donationIds.isEmpty
+                                            ? null
+                                            : () => _submitAction(
+                                                donationIds: donationIds,
+                                                action: 'rejected',
+                                              ),
                                         style: OutlinedButton.styleFrom(
                                           foregroundColor: Colors.red,
                                           side: const BorderSide(
@@ -434,7 +605,9 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                                             ),
                                           ),
                                         ),
-                                        child: const Text('Reject'),
+                                        child: Text(
+                                          isCombined ? 'Reject All' : 'Reject',
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 12),
@@ -452,8 +625,10 @@ class _ManagerDonationsScreenState extends State<ManagerDonationsScreen> {
                                             ),
                                           ),
                                         ),
-                                        child: const Text(
-                                          'Accept & Assign Rider',
+                                        child: Text(
+                                          isCombined
+                                              ? 'Accept & Assign 1 Rider (${groupedItems.length})'
+                                              : 'Accept & Assign Rider',
                                         ),
                                       ),
                                     ),

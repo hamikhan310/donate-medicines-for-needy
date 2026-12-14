@@ -161,6 +161,98 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
     }
   }
 
+  String _ngoGroupKey(Map<String, dynamic> o) {
+    final int ngoId = int.tryParse(o['ngo_user_id']?.toString() ?? '0') ?? 0;
+    if (ngoId > 0) {
+      return 'id_$ngoId';
+    }
+    final name = (o['ngo_name'] ?? 'ngo')
+        .toString()
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final addr = (o['delivery_address'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    return 'name_${name}__addr_$addr';
+  }
+
+  List<Map<String, dynamic>> _buildDisplayOrders() {
+    final List<Map<String, dynamic>> result = [];
+    final Map<String, int> readyGroupIndex = {};
+
+    for (final raw in _pendingOrders) {
+      final order = Map<String, dynamic>.from(raw as Map);
+      final String st = (order['status'] ?? 'pending')
+          .toString()
+          .trim()
+          .toLowerCase();
+      final bool hasRider =
+          order['rider_id'] != null &&
+          order['rider_id'].toString().trim().isNotEmpty &&
+          order['rider_id'].toString().trim() != '0';
+      final bool readyForRider =
+          (order['ready_for_rider'] == true) ||
+          (st == 'van_prepared' && !hasRider);
+      final int reqId =
+          int.tryParse(order['request_id']?.toString() ?? '0') ?? 0;
+      final int reqQty =
+          int.tryParse(order['quantity']?.toString() ?? '0') ?? 0;
+
+      if (!readyForRider) {
+        order['grouped_request_ids'] = reqId > 0 ? <int>[reqId] : <int>[];
+        order['grouped_orders'] = <Map<String, dynamic>>[order];
+        result.add(order);
+        continue;
+      }
+
+      final key = _ngoGroupKey(order);
+      if (!readyGroupIndex.containsKey(key)) {
+        readyGroupIndex[key] = result.length;
+        result.add(<String, dynamic>{
+          ...order,
+          'ready_for_rider': true,
+          'grouped_request_ids': reqId > 0 ? <int>[reqId] : <int>[],
+          'grouped_orders': <Map<String, dynamic>>[order],
+          'quantity': reqQty,
+        });
+      } else {
+        final target = result[readyGroupIndex[key]!];
+        final List<int> ids = List<int>.from(
+          target['grouped_request_ids'] ?? [],
+        );
+        if (reqId > 0 && !ids.contains(reqId)) {
+          ids.add(reqId);
+        }
+        target['grouped_request_ids'] = ids;
+
+        final List<Map<String, dynamic>> groupedOrders =
+            List<Map<String, dynamic>>.from(target['grouped_orders'] ?? []);
+        groupedOrders.add(order);
+        target['grouped_orders'] = groupedOrders;
+
+        target['quantity'] =
+            (int.tryParse(target['quantity']?.toString() ?? '0') ?? 0) + reqQty;
+
+        final existingCode = (target['order_code'] ?? '').toString();
+        final newCode = (order['order_code'] ?? '#$reqId').toString();
+        if (!existingCode.contains(newCode)) {
+          target['order_code'] = '$existingCode, $newCode';
+        }
+
+        final existingMed = (target['medicine_name'] ?? '').toString();
+        final newMed = (order['medicine_name'] ?? 'Medicine').toString();
+        if (!existingMed.toLowerCase().contains(newMed.toLowerCase())) {
+          target['medicine_name'] = '$existingMed, $newMed';
+        }
+      }
+    }
+
+    return result;
+  }
+
   Future<void> _confirmAndAcceptOrder({
     required int reqId,
     required String requestedMed,
@@ -210,6 +302,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
   Future<void> _updateOrderStatus(
     int requestId,
     String status, {
+    List<int>? requestIds,
     int? riderId,
     int? toWarehouseId,
   }) async {
@@ -232,6 +325,9 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
         'request_id': requestId,
         'status': status,
       };
+      if (requestIds != null && requestIds.isNotEmpty) {
+        payload['request_ids'] = requestIds;
+      }
       if (riderId != null && riderId > 0) {
         payload['rider_id'] = riderId;
       }
@@ -256,7 +352,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
             status == 'rejected';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(data['message'] ?? 'Updated!'),
+            content: Text((data['message'] ?? 'Updated!').toString()),
             backgroundColor: isRejectAction
                 ? Colors.red
                 : (status == 'transfer' || status == 'pass_order'
@@ -268,7 +364,9 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(data['message'] ?? 'Failed to update order'),
+            content: Text(
+              (data['message'] ?? 'Failed to update order').toString(),
+            ),
             backgroundColor: Colors.red,
           ),
         );
@@ -282,7 +380,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
     }
   }
 
-  Widget _buildOrderCard(dynamic order) {
+  Widget _buildOrderCard(Map<String, dynamic> order) {
     final int reqId = int.tryParse(order['request_id']?.toString() ?? '0') ?? 0;
     final int reqQty = int.tryParse(order['quantity']?.toString() ?? '0') ?? 0;
     final int exactStock =
@@ -314,6 +412,13 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
         .toLowerCase();
     final bool readyForRider =
         (order['ready_for_rider'] == true) || rawStatus == 'van_prepared';
+    final List<int> readyIdsForNgo = List<int>.from(
+      order['grouped_request_ids'] ?? (reqId > 0 ? [reqId] : <int>[]),
+    );
+    final List<Map<String, dynamic>> groupedOrders =
+        List<Map<String, dynamic>>.from(order['grouped_orders'] ?? [order]);
+    final bool isCombined = readyForRider && groupedOrders.length > 1;
+
     final bool canAccept = usableStock >= reqQty;
     final bool isShortStock = !readyForRider && !canAccept;
     final String? nextWhName = order['next_warehouse_name']?.toString();
@@ -351,7 +456,9 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
     }
 
     final String badgeText = readyForRider
-        ? 'READY FOR RIDER'
+        ? (isCombined
+              ? 'READY (${groupedOrders.length} ORDERS)'
+              : 'READY FOR RIDER')
         : (usesSameFormulaAlt
               ? 'SAME FORMULA ALT'
               : (canAccept ? 'STOCK READY' : 'SHORT STOCK'));
@@ -442,7 +549,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
               color: Color(0xFF1F2226),
             ),
           ),
-          if (formula.isNotEmpty) ...[
+          if (formula.isNotEmpty && !isCombined) ...[
             const SizedBox(height: 4),
             Text(
               'Formula: $formula',
@@ -453,8 +560,9 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
               ),
             ),
           ],
-          if (subMedId != null ||
-              (subMedName != null && subMedName.isNotEmpty)) ...[
+          if ((subMedId != null ||
+                  (subMedName != null && subMedName.isNotEmpty)) &&
+              !isCombined) ...[
             const SizedBox(height: 4),
             Text(
               'Substitute Medicine: ${subMedName ?? 'ID #$subMedId'}${subMedId != null ? ' (ID: $subMedId)' : ''}',
@@ -467,7 +575,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
           ],
           const SizedBox(height: 8),
           Text(
-            'Requested Quantity: $reqQty units',
+            '${isCombined ? 'Combined' : 'Requested'} Quantity: $reqQty units',
             style: const TextStyle(fontSize: 14, color: Colors.black87),
           ),
           const SizedBox(height: 6),
@@ -485,7 +593,9 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
               children: [
                 Text(
                   readyForRider
-                      ? 'Dispatcher packed order — assign a rider to deliver.'
+                      ? (isCombined
+                            ? 'Dispatcher packed ${groupedOrders.length} orders from this NGO — assign 1 rider to deliver all:'
+                            : 'Dispatcher packed order — assign a rider to deliver.')
                       : 'Total Usable Stock: $usableStock units',
                   style: TextStyle(
                     fontSize: 14,
@@ -495,6 +605,22 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                         : const Color(0xFFB45309),
                   ),
                 ),
+                if (isCombined) ...[
+                  const SizedBox(height: 8),
+                  ...groupedOrders.map((sub) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        '• ${sub['order_code'] ?? '#${sub['request_id']}'}: ${sub['medicine_name'] ?? 'Medicine'} (${sub['quantity'] ?? 0} units)',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF1F2226),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
                 if (!readyForRider && alternatives.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Text(
@@ -594,6 +720,7 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                     : () => _updateOrderStatus(
                         reqId,
                         'assign',
+                        requestIds: readyIdsForNgo,
                         riderId: selectedRiderId,
                       ),
                 style: ElevatedButton.styleFrom(
@@ -601,7 +728,11 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 13),
                 ),
-                child: const Text('Assign Rider'),
+                child: Text(
+                  readyIdsForNgo.length > 1
+                      ? 'Assign 1 Rider to All ${readyIdsForNgo.length} Orders'
+                      : 'Assign Rider',
+                ),
               ),
             ),
           ] else ...[
@@ -718,15 +849,14 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool hasOrders = _pendingOrders.isNotEmpty;
+    final displayOrders = _buildDisplayOrders();
+    final bool hasOrders = displayOrders.isNotEmpty;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F9FA),
       appBar: AppBar(
         title: Text(
-          hasOrders
-              ? 'NGO Requests (${_pendingOrders.length})'
-              : 'NGO Requests',
+          hasOrders ? 'NGO Requests (${displayOrders.length})' : 'NGO Requests',
         ),
         backgroundColor: AppPalette.teal,
         foregroundColor: Colors.white,
@@ -758,9 +888,9 @@ class _ManagerOrdersScreenState extends State<ManagerOrdersScreen> {
                     )
                   : ListView.builder(
                       padding: const EdgeInsets.all(16),
-                      itemCount: _pendingOrders.length,
+                      itemCount: displayOrders.length,
                       itemBuilder: (context, index) =>
-                          _buildOrderCard(_pendingOrders[index]),
+                          _buildOrderCard(displayOrders[index]),
                     ),
             ),
     );

@@ -33,9 +33,9 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
     'peshawar': LatLng(34.0151, 71.5249),
   };
 
-  Map _pickup = {};
+  Map<String, dynamic> _pickup = {};
   String _riderEmail = '';
-  List _checklist = [];
+  List<Map<String, dynamic>> _checklist = [];
   bool _isReached = false;
   bool _isDelivered = false;
   bool _isSubmitting = false;
@@ -63,13 +63,200 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
     return fallback;
   }
 
-  bool _checkIsNgoOrder(Map taskMap) {
+  bool _checkIsNgoOrder(Map<String, dynamic> taskMap) {
     final type = (taskMap['task_type'] ?? '').toString().trim().toLowerCase();
     if (type == 'ngo_order') return true;
     if (type == 'donation') return false;
     final code = (taskMap['code'] ?? '').toString().trim().toUpperCase();
     if (code.startsWith('#NGO')) return true;
     return taskMap['order_id'] != null && taskMap['donation_id'] == null;
+  }
+
+  List<int> _extractIds(
+    Map<String, dynamic> taskMap,
+    String listKey,
+    String singleKey,
+  ) {
+    final ids = <int>[];
+    if (taskMap[listKey] is List) {
+      for (final v in (taskMap[listKey] as List)) {
+        final parsed = int.tryParse(v?.toString() ?? '0') ?? 0;
+        if (parsed > 0 && !ids.contains(parsed)) {
+          ids.add(parsed);
+        }
+      }
+    }
+    final single = int.tryParse(taskMap[singleKey]?.toString() ?? '0') ?? 0;
+    if (single > 0 && !ids.contains(single)) {
+      ids.add(single);
+    }
+    return ids;
+  }
+
+  String _partyMatchKey(Map<String, dynamic> taskMap) {
+    final int partyId =
+        int.tryParse(taskMap['party_id']?.toString() ?? '0') ?? 0;
+    if (partyId > 0) {
+      return 'id_$partyId';
+    }
+    final name = (taskMap['donor_name'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    final addr = (taskMap['address'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ');
+    return 'name_${name}__addr_$addr';
+  }
+
+  Future<Map<String, dynamic>> _mergeWithPortalSiblings(
+    Map<String, dynamic> taskMap,
+    String riderEmail,
+  ) async {
+    final bool isNgo = _checkIsNgoOrder(taskMap);
+    final List<int> seedIds = isNgo
+        ? _extractIds(taskMap, 'order_ids', 'order_id')
+        : _extractIds(taskMap, 'donation_ids', 'donation_id');
+    final String seedKey = _partyMatchKey(taskMap);
+
+    try {
+      final query = riderEmail.isNotEmpty
+          ? '?email=${Uri.encodeComponent(riderEmail)}'
+          : '';
+      final res = await http.get(Uri.parse('$baseUrl/api/rider/portal$query'));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map && decoded['success'] == true) {
+          final List<dynamic> pool = [
+            ...(decoded['pickups'] is List
+                ? decoded['pickups'] as List
+                : const []),
+            ...(decoded['deliveries'] is List
+                ? decoded['deliveries'] as List
+                : const []),
+          ];
+
+          for (final raw in pool) {
+            if (raw is! Map) continue;
+            final candidate = Map<String, dynamic>.from(raw);
+            if (_checkIsNgoOrder(candidate) != isNgo) continue;
+
+            final List<int> candIds = isNgo
+                ? _extractIds(candidate, 'order_ids', 'order_id')
+                : _extractIds(candidate, 'donation_ids', 'donation_id');
+
+            final bool overlapsId = candIds.any((id) => seedIds.contains(id));
+            final bool sameParty =
+                seedKey.isNotEmpty && _partyMatchKey(candidate) == seedKey;
+
+            if (overlapsId || sameParty) {
+              return <String, dynamic>{
+                ...taskMap,
+                ...candidate,
+                if (isNgo) 'order_ids': candIds else 'donation_ids': candIds,
+              };
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Portal sibling sync skipped: $e');
+    }
+
+    return taskMap;
+  }
+
+  List<Map<String, dynamic>> _buildChecklistItems(
+    Map<String, dynamic> taskMap,
+    bool reached,
+    String formula,
+  ) {
+    final List<Map<String, dynamic>> result = [];
+    final List<dynamic> rawItems = taskMap['items'] is List
+        ? List<dynamic>.from(taskMap['items'] as List)
+        : <dynamic>[];
+
+    if (rawItems.isNotEmpty) {
+      for (int i = 0; i < rawItems.length; i++) {
+        final it = rawItems[i];
+        final Map<dynamic, dynamic> mapIt = it is Map
+            ? it
+            : <dynamic, dynamic>{};
+        final itemMed = (mapIt['medicine_name'] ?? 'Medicine')
+            .toString()
+            .trim();
+        final itemQty = int.tryParse(mapIt['quantity']?.toString() ?? '') ?? 0;
+        final itemUnit = (mapIt['unit'] ?? taskMap['unit'] ?? 'units')
+            .toString()
+            .trim();
+        final itemCode = (mapIt['code'] ?? '').toString().trim();
+
+        final qtyLabel = itemQty > 0
+            ? '$itemQty $itemUnit'
+            : (rawItems.length == 1
+                  ? '${taskMap['quantity'] ?? 1} ${taskMap['unit'] ?? 'units'}'
+                  : itemUnit);
+        final subParts = <String>[qtyLabel];
+        if (itemCode.isNotEmpty && rawItems.length > 1) {
+          subParts.add(itemCode);
+        }
+        if (formula.isNotEmpty) {
+          subParts.add(formula);
+        }
+
+        result.add(<String, dynamic>{
+          'name': itemMed.isNotEmpty ? itemMed : 'Medicine',
+          'subtitle': subParts.join(' • '),
+          'checked': reached,
+        });
+      }
+      return result;
+    }
+
+    final mainMed = (taskMap['medicine_name'] ?? 'Medicine').toString().trim();
+    final splitParts = mainMed
+        .replaceAllMapped(
+          RegExp(r'\s*\+\s*Same-Formula Alt:\s*', caseSensitive: false),
+          (_) => ', ',
+        )
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+
+    if (splitParts.length > 1) {
+      for (int i = 0; i < splitParts.length; i++) {
+        final part = splitParts[i];
+        final match = RegExp(
+          r'\((\d+)\s*units?\)',
+          caseSensitive: false,
+        ).firstMatch(part);
+        final qty = match != null
+            ? int.tryParse(match.group(1) ?? '0') ?? 0
+            : (i == 0 ? (int.tryParse('${taskMap['quantity'] ?? 1}') ?? 1) : 0);
+        final qtyStr = qty > 0
+            ? '$qty ${taskMap['unit'] ?? 'units'}'
+            : '${taskMap['unit'] ?? 'units'}';
+        result.add(<String, dynamic>{
+          'name': part,
+          'subtitle': '$qtyStr • $formula',
+          'checked': reached,
+        });
+      }
+      return result;
+    }
+
+    final mainQty = '${taskMap['quantity'] ?? 1} ${taskMap['unit'] ?? 'units'}';
+    return <Map<String, dynamic>>[
+      <String, dynamic>{
+        'name': mainMed.isNotEmpty ? mainMed : 'Medicine',
+        'subtitle': '$mainQty • $formula',
+        'checked': reached,
+      },
+    ];
   }
 
   Future<void> _initDetails() async {
@@ -87,14 +274,16 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
         ? emailFromSession
         : emailFromPrefs;
 
-    Map taskMap = {};
+    Map<String, dynamic> taskMap = {};
     final rawJson = prefs.getString('selected_rider_task');
     if (rawJson != null && rawJson.isNotEmpty) {
       final decoded = jsonDecode(rawJson);
       if (decoded is Map) {
-        taskMap = Map.from(decoded);
+        taskMap = Map<String, dynamic>.from(decoded);
       }
     }
+
+    taskMap = await _mergeWithPortalSiblings(taskMap, _riderEmail);
 
     final currentStatus = (taskMap['status'] ?? '')
         .toString()
@@ -176,22 +365,15 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
           : (stopAddress.isNotEmpty ? stopAddress : 'Donor Pickup Address');
     }
 
-    final mainMed = (taskMap['medicine_name'] ?? 'Medicine').toString();
-    final mainQty = '${taskMap['quantity'] ?? 1} ${taskMap['unit'] ?? 'packs'}';
     final formula = (taskMap['formula'] ?? 'Sealed').toString();
+    final builtChecklist = _buildChecklistItems(taskMap, reached, formula);
 
     if (!mounted) return;
     setState(() {
       _pickup = taskMap;
       _isDelivered = delivered;
       _isReached = reached;
-      _checklist = [
-        {
-          'name': mainMed,
-          'subtitle': '$mainQty • $formula',
-          'checked': reached,
-        },
-      ];
+      _checklist = builtChecklist;
       _loaded = true;
     });
   }
@@ -202,7 +384,7 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
         const SnackBar(
           backgroundColor: Colors.orange,
           content: Text(
-            'Please check the medicine checkbox first before marking picked up.',
+            'Please check all medicine checkboxes first before marking picked up.',
           ),
         ),
       );
@@ -220,11 +402,27 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
       };
 
       if (isNgo) {
-        payload['order_id'] = _pickup['order_id'] ?? _pickup['record_id'];
-        payload['record_id'] = _pickup['order_id'] ?? _pickup['record_id'];
+        final orderIds = _extractIds(_pickup, 'order_ids', 'order_id');
+        if (orderIds.isEmpty) {
+          final fallbackId =
+              int.tryParse(_pickup['record_id']?.toString() ?? '0') ?? 0;
+          if (fallbackId > 0) orderIds.add(fallbackId);
+        }
+        payload['order_id'] = orderIds.isNotEmpty ? orderIds.first : null;
+        payload['order_ids'] = orderIds;
+        payload['record_id'] = payload['order_id'];
       } else {
-        payload['donation_id'] = _pickup['donation_id'] ?? _pickup['record_id'];
-        payload['record_id'] = _pickup['donation_id'] ?? _pickup['record_id'];
+        final donationIds = _extractIds(_pickup, 'donation_ids', 'donation_id');
+        if (donationIds.isEmpty) {
+          final fallbackId =
+              int.tryParse(_pickup['record_id']?.toString() ?? '0') ?? 0;
+          if (fallbackId > 0) donationIds.add(fallbackId);
+        }
+        payload['donation_id'] = donationIds.isNotEmpty
+            ? donationIds.first
+            : null;
+        payload['donation_ids'] = donationIds;
+        payload['record_id'] = payload['donation_id'];
       }
 
       final res = await http.post(
@@ -241,7 +439,9 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
         _pickup['status'] = newStatus == 'collected'
             ? 'picked_up'
             : 'delivered';
+        _pickup['raw_status'] = _pickup['status'];
         await prefs.setString('selected_rider_task', jsonEncode(_pickup));
+        if (!mounted) return;
 
         setState(() {
           if (newStatus == 'collected') {
@@ -272,7 +472,9 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: Colors.red,
-            content: Text(data['message'] ?? 'Failed to update status.'),
+            content: Text(
+              (data['message'] ?? 'Failed to update status.').toString(),
+            ),
           ),
         );
       }
@@ -362,7 +564,7 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
     final donorPhone = rawPhone.isEmpty ? 'N/A' : rawPhone;
     final medicineName = (_pickup['medicine_name'] ?? 'Medicine').toString();
     final quantityText =
-        '${_pickup['quantity'] ?? 1} ${_pickup['unit'] ?? 'packs'}';
+        '${_pickup['quantity'] ?? 1} ${_pickup['unit'] ?? 'units'}';
     final pickupTime = (_pickup['pickup_time'] ?? 'Today').toString();
     final roleLabel = isNgoOrder ? 'NGO' : 'Donor';
 
@@ -423,12 +625,14 @@ class _PickupDetailsScreenState extends State<PickupDetailsScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'Task $code',
-                          style: const TextStyle(
-                            color: Color(0xFF0F8278),
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
+                        Expanded(
+                          child: Text(
+                            'Task $code',
+                            style: const TextStyle(
+                              color: Color(0xFF0F8278),
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
                           ),
                         ),
                         Container(

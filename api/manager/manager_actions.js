@@ -294,7 +294,13 @@ async function findNearestNextWarehouse(orderId, currentWhId, currentCity, origi
     };
 }
 
-async function isRiderBusy(riderId, ignoreOrderId) {
+async function isRiderBusy(riderId, ignoreOrderIds = []) {
+    const ignoreSet = new Set(
+        (Array.isArray(ignoreOrderIds) ? ignoreOrderIds : [ignoreOrderIds])
+            .map((id) => Number(id || 0))
+            .filter((id) => id > 0)
+    );
+
     const donRes = await queryDb(
         "SELECT donation_id, status FROM dbo.donations WHERE rider_id = @riderId",
         { riderId: Number(riderId) }
@@ -314,7 +320,7 @@ async function isRiderBusy(riderId, ignoreOrderId) {
     const ords = ordRes.recordset || [];
     for (let i = 0; i < ords.length; i++) {
         const oid = Number(ords[i].order_id || 0);
-        if (ignoreOrderId && oid === Number(ignoreOrderId)) {
+        if (ignoreSet.has(oid)) {
             continue;
         }
         const st = String(ords[i].status || "").trim().toLowerCase();
@@ -524,6 +530,7 @@ async function handleGetManagerOrders(req, res) {
             mappedOrders.push({
                 request_id: o.order_id,
                 order_code: o.order_code || `#NGO-${o.order_id}`,
+                ngo_user_id: ngoId,
                 ngo_name: o.ngo_name || (ngoUser ? ngoUser.full_name : "NGO #" + (ngoId || "")),
                 ngo_phone: ngoUser ? ngoUser.phone : "",
                 rider_id: o.rider_id || null,
@@ -575,6 +582,13 @@ router.get("/manager/orders/:email", handleGetManagerOrders);
 
 router.post("/manager/order-action", async (req, res) => {
     const requestId = Number(req.body.request_id || req.body.order_id);
+    const rawIds = Array.isArray(req.body.request_ids) && req.body.request_ids.length > 0
+        ? req.body.request_ids
+        : [requestId];
+    const requestIds = rawIds
+        .map((id) => Number(id || 0))
+        .filter((id) => id > 0);
+
     const norm = String(req.body.status || req.body.action || "").trim().toLowerCase();
     const riderId = Number(req.body.rider_id || 0);
     const chosenToWhId = Number(req.body.to_warehouse_id || 0);
@@ -734,7 +748,30 @@ router.post("/manager/order-action", async (req, res) => {
                 });
             }
 
-            const busy = await isRiderBusy(riderId, requestId);
+            const readyIds = [];
+            for (const id of requestIds) {
+                const checkRes = await queryDb(
+                    "SELECT TOP 1 order_id, status, rider_id FROM dbo.ngo_orders WHERE order_id = @orderId",
+                    { orderId: id }
+                );
+                if (checkRes.recordset.length > 0) {
+                    const row = checkRes.recordset[0];
+                    const st = String(row.status || "").trim().toLowerCase();
+                    const hasRider = row.rider_id !== null && row.rider_id !== undefined && Number(row.rider_id) > 0;
+                    if (st === "van_prepared" && !hasRider) {
+                        readyIds.push(Number(row.order_id));
+                    }
+                }
+            }
+
+            if (readyIds.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "No prepared orders ready for rider assignment."
+                });
+            }
+
+            const busy = await isRiderBusy(riderId, readyIds);
             if (busy) {
                 return res.status(400).json({
                     success: false,
@@ -744,14 +781,17 @@ router.post("/manager/order-action", async (req, res) => {
 
             const riderName = riderRes.recordset[0].full_name || "";
 
-            await queryDb(
-                "UPDATE dbo.ngo_orders SET rider_id = @rid, rider_name = @rName, status = 'rider_assigned' WHERE order_id = @orderId",
-                {
-                    rid: riderId,
-                    rName: riderName,
-                    orderId: requestId
-                }
-            );
+            for (const id of readyIds) {
+                await queryDb(
+                    "UPDATE dbo.ngo_orders SET rider_id = @rid, rider_name = @rName, status = 'rider_assigned' WHERE order_id = @orderId",
+                    {
+                        rid: riderId,
+                        rName: riderName,
+                        orderId: id
+                    }
+                );
+            }
+
             await queryDb(
                 "UPDATE dbo.users SET is_available = 0 WHERE user_id = @rid",
                 { rid: riderId }
@@ -762,7 +802,10 @@ router.post("/manager/order-action", async (req, res) => {
                 status: "rider_assigned",
                 rider_id: riderId,
                 rider_name: riderName,
-                message: `Rider ${riderName} assigned to NGO order!`
+                assigned_count: readyIds.length,
+                message: readyIds.length > 1
+                    ? `Rider ${riderName} assigned to ${readyIds.length} prepared orders from this NGO!`
+                    : `Rider ${riderName} assigned to NGO order!`
             });
         }
 
