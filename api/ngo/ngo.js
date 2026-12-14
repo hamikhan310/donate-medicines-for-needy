@@ -339,6 +339,16 @@ router.post("/ngo/requisition", async (req, res) => {
             });
         }
 
+        if (items.length === 1) {
+            const singleQty = Number(items[0].quantity);
+            if (Number.isNaN(singleQty) || singleQty < 10) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Quantity cannot be less than 10 when ordering a single medicine."
+                });
+            }
+        }
+
         let totalQty = 0;
         const summaryParts = [];
 
